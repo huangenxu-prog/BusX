@@ -2,7 +2,7 @@ name: Shaoxing bus API probe
 on:
   push:
     branches: [integration/shaoxing-data]
-    paths: [.github/workflows/bus-data-probe.yml]
+    paths: [.github/workflows/bus-data-probe.yml, BusX/TransitAPI.swift, server/TransitAPISmoke.swift]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,54 +11,49 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 4
     steps:
-      - name: Check documented public instances and route search
-        shell: bash
+      - uses: actions/checkout@v4
+      - name: Compile and verify Swift data adapter
+        run: |
+          swift --version
+          swiftc -parse-as-library BusX/TransitAPI.swift server/TransitAPISmoke.swift -o /tmp/busx-adapter-test
+          /tmp/busx-adapter-test
+      - name: Verify both Shaoxing route directions and batch refresh
         run: |
           python3 - <<'PY'
-          import json, urllib.request, urllib.parse, urllib.error, time
-          def fetch(base, path, params=None):
-              url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
-              try:
-                  req = urllib.request.Request(url, headers={"Accept":"application/json","User-Agent":"BusX-connectivity-probe/0.1"})
-                  with urllib.request.urlopen(req, timeout=15) as res:
-                      raw = res.read(1000001)
-                      if len(raw)>1000000: raise ValueError("Oversized response")
-                      obj = json.loads(raw)
-                      print(path, "HTTP", res.status, "keys", list(obj) if isinstance(obj,dict) else type(obj).__name__, flush=True)
-                      return obj
-              except urllib.error.HTTPError as e:
-                  print(path,"HTTP",e.code,flush=True)
-              except Exception as e:
-                  print(path,type(e).__name__,str(e)[:200],flush=True)
-              return None
-          for base in ["https://ts-api.tundrey.com","https://chelaile-api-server.vercel.app"]:
-              print("INSTANCE",base,flush=True)
-              health=fetch(base,"/v1/health")
-              if not isinstance(health,dict) or health.get("status")!="ok": continue
-              result=fetch(base,"/v1/search",{"city_id":"044","keyword":"8路"})
-              if not isinstance(result,dict): continue
-              lines=result.get("lines",[])
-              print("ROUTE_COUNT",len(lines),flush=True)
-              for line in lines[:5]:
-                  print("ROUTE",json.dumps({k:line.get(k) for k in ["name","lineId","directions","isSubway"]},ensure_ascii=False),flush=True)
-              exact=next((x for x in lines if str(x.get("name","")).strip() in ("8","8路") and not x.get("isSubway")),None)
-              if not exact: continue
-              direction=next(iter(exact.get("directions") or [exact]))
-              line_id=direction.get("lineId")
-              if not line_id: continue
+          import urllib.request, urllib.parse, json, time
+          base = "https://ts-api.tundrey.com"
+          def get(path, **params):
+              params["city_id"] = "044"
+              url = base + path + "?" + urllib.parse.urlencode(params)
+              req = urllib.request.Request(url, headers={"Accept":"application/json","User-Agent":"BusX-connectivity-probe/0.1"})
+              with urllib.request.urlopen(req, timeout=20) as r:
+                  raw = r.read(4000001)
+                  if len(raw)>4000000: raise ValueError("oversized response")
+                  data = json.loads(raw)
+              print(path, "HTTP", r.status, "keys", list(data), flush=True)
+              return data
+          result = get("/v1/search", keyword="8路")
+          route = next(x for x in result["lines"] if x.get("name") in ("8","8路") and not x.get("isSubway"))
+          assert len(route["directions"]) == 2
+          pairs = []
+          sample = None
+          for d in route["directions"]:
               time.sleep(1)
-              detail=fetch(base,"/v1/lines/detail",{"city_id":"044","line_id":line_id})
-              if not isinstance(detail,dict): continue
-              print("LINE",json.dumps(detail.get("line"),ensure_ascii=False),flush=True)
-              stops=detail.get("stations") or []
-              print("STOP_COUNT",len(stops),flush=True)
-              stop=next((s for s in stops[1:] if all(s.get(k) is not None for k in ["sId","order","wgsLat","wgsLng"])),None)
-              if not stop: continue
-              time.sleep(1)
-              rt=fetch(base,"/v1/lines/realtime",{"city_id":"044","line_id":line_id,"target_order":stop["order"],"station_id":stop["sId"],"lat":stop["wgsLat"],"lng":stop["wgsLng"]})
-              if isinstance(rt,dict):
-                  buses=rt.get("buses") or []
-                  print("REAL_DATA",rt.get("realData"),"BUS_COUNT",len(buses),"ETA_COUNT",sum(1 for b in buses if b.get("eta")),flush=True)
-                  print("SAMPLE_STOP",stop.get("sn"),flush=True)
-                  break
+              detail = get("/v1/lines/detail", line_id=d["lineId"])
+              line = detail["line"]
+              assert line["lineId"] == d["lineId"]
+              stops = detail["stations"]
+              assert stops
+              print("DIRECTION",json.dumps(line,ensure_ascii=False),"STOP_COUNT",len(stops),flush=True)
+              stop = next(s for s in stops[1:-1] if all(s.get(k) is not None for k in ["sId","order","wgsLat","wgsLng"]))
+              pairs.append(",".join([d["lineId"],str(stop["sId"]),"",str(stop["order"])]))
+              if sample is None: sample = stop
+          time.sleep(1)
+          nearby = get("/v1/stops/nearby",lat=sample["wgsLat"],lng=sample["wgsLng"],limit=3)
+          assert isinstance(nearby["stops"], list)
+          print("NEARBY",json.dumps([{"name":x.get("sn"),"distance":x.get("distance"),"line_count":len(x.get("lines") or [])} for x in nearby["stops"]],ensure_ascii=False),flush=True)
+          time.sleep(1)
+          batch = get("/v1/lines/refresh",line_stn=";".join(pairs))
+          assert isinstance(batch["lines"],list)
+          print("BATCH",json.dumps([{"id":x.get("line",{}).get("lineId"),"bus_count":len(x.get("buses") or []),"eta_count":sum(1 for b in x.get("buses") or [] if b.get("eta") is not None)} for x in batch["lines"]],ensure_ascii=False),flush=True)
           PY
