@@ -1,0 +1,343 @@
+import SwiftUI
+import CoreLocation
+
+@main
+struct BusXApp: App {
+    var body: some Scene {
+        WindowGroup { RootView() }
+    }
+}
+
+struct Direction: Identifiable, Hashable {
+    let id: String
+    let destination: String
+    let first: String
+    let last: String
+    let interval: String
+    let station: String
+    let distance: Int
+    let walk: Int
+    let arrival: Int
+    let remaining: Int
+    let next: Int
+    let nextRemaining: Int
+    let stops: [String]
+}
+
+struct BusRoute: Identifiable, Hashable {
+    let id: String
+    let directions: [Direction]
+}
+
+enum PreviewData {
+    static let routes = [
+        BusRoute(id: "8", directions: [
+            Direction(id: "8-a", destination: "火车站", first: "06:00", last: "21:30", interval: "10–15", station: "鲁迅故里站", distance: 180, walk: 3, arrival: 6, remaining: 2, next: 18, nextRemaining: 8, stops: ["示例始发站", "鲁迅故里站", "火车站"]),
+            Direction(id: "8-b", destination: "城东公交站", first: "06:20", last: "22:00", interval: "12–18", station: "鲁迅故里站", distance: 220, walk: 4, arrival: 3, remaining: 1, next: 15, nextRemaining: 6, stops: ["火车站", "鲁迅故里站", "城东公交站"])
+        ]),
+        BusRoute(id: "7", directions: [
+            Direction(id: "7-a", destination: "客运中心", first: "06:10", last: "21:40", interval: "10–15", station: "城市广场站", distance: 260, walk: 4, arrival: 5, remaining: 2, next: 17, nextRemaining: 7, stops: ["示例始发站", "城市广场站", "客运中心"]),
+            Direction(id: "7-b", destination: "人民医院", first: "06:30", last: "22:10", interval: "12–18", station: "城市广场站", distance: 300, walk: 5, arrival: 8, remaining: 3, next: 20, nextRemaining: 9, stops: ["客运中心", "城市广场站", "人民医院"])
+        ])
+    ]
+}
+
+// Preview source deliberately separate from any future live provider.
+protocol BusDataSource {
+    func routes() -> [BusRoute]
+}
+struct PreviewBusSource: BusDataSource {
+    func routes() -> [BusRoute] { PreviewData.routes }
+}
+
+private let ink = Color(red: 0.10, green: 0.13, blue: 0.17)
+private let muted = Color(red: 0.40, green: 0.42, blue: 0.45)
+private let orange = Color(red: 0.83, green: 0.29, blue: 0.025)
+private let arrivalRed = Color(red: 0.85, green: 0.08, blue: 0.10)
+private let paper = Color(red: 0.976, green: 0.975, blue: 0.970)
+private let edge = Color(red: 0.81, green: 0.82, blue: 0.83)
+private let hairline = Color(red: 0.92, green: 0.92, blue: 0.92)
+
+final class LocationService: NSObject, ObservableObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    @Published var status = "定位未启用"
+    init(autoStart: Bool = false) {
+        super.init()
+        manager.delegate = self
+        manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        if autoStart { locate() }
+    }
+    func locate() {
+        switch manager.authorizationStatus {
+        case .notDetermined: manager.requestWhenInUseAuthorization()
+        case .authorizedWhenInUse, .authorizedAlways:
+            status = "正在定位"
+            manager.requestLocation()
+        case .denied, .restricted: status = "定位权限未开启"
+        @unknown default: status = "定位不可用"
+        }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        if manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways { locate() }
+        else if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted { status = "定位权限未开启" }
+    }
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        status = locations.isEmpty ? "定位不可用" : "定位成功 · 站点数据待接入"
+    }
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { status = "定位失败，请重试" }
+}
+
+struct RootView: View {
+    @AppStorage("followedRoutes") private var stored = "8,7"
+    @StateObject private var location = LocationService()
+    private let routes = PreviewBusSource().routes()
+    private var followed: Set<String> { Set(stored.split(separator: ",").map(String.init)) }
+    private func toggle(_ id: String) {
+        var ids = followed
+        if ids.contains(id) { ids.remove(id) } else { ids.insert(id) }
+        stored = ids.sorted().joined(separator: ",")
+    }
+    var body: some View {
+        TabView {
+            NavigationStack {
+                HomeView(routes: routes.filter { followed.contains($0.id) }, location: location, followed: followed, toggle: toggle)
+            }
+            .tabItem { Label("首页", systemImage: "house") }
+            NavigationStack {
+                SearchPage(routes: routes, followed: followed, toggle: toggle)
+            }
+            .tabItem { Label("查询", systemImage: "magnifyingglass") }
+            NavigationStack {
+                FollowPage(routes: routes, followed: followed, toggle: toggle)
+            }
+            .tabItem { Label("关注", systemImage: "star") }
+        }
+        .tint(orange)
+        .preferredColorScheme(.light)
+    }
+}
+
+struct HomeView: View {
+    let routes: [BusRoute]
+    @ObservedObject var location: LocationService
+    let followed: Set<String>
+    let toggle: (String) -> Void
+    @State private var previewNotice = false
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(systemName: "mappin").foregroundStyle(orange)
+                Text("绍兴").font(.system(size: 23, weight: .semibold)).foregroundStyle(ink)
+                Text("演示数据").font(.caption).foregroundStyle(muted)
+                Spacer()
+                NavigationLink {
+                    NearbyPage(location: location)
+                } label: {
+                    Label("附近站台", systemImage: "bus.stop").font(.subheadline).foregroundStyle(muted)
+                }
+                Button { location.locate() } label: {
+                    Image(systemName: "location.circle").font(.title2).foregroundStyle(ink).frame(width: 44, height: 44)
+                }.accessibilityLabel("重新定位")
+            }
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+            ScrollView {
+                LazyVStack(spacing: 14) {
+                    if routes.isEmpty {
+                        ContentUnavailableView("暂无关注线路", systemImage: "bus", description: Text("在查询或关注页面添加常用公交。"))
+                    }
+                    ForEach(routes) { route in
+                        VStack(spacing: 0) {
+                            ForEach(Array(route.directions.enumerated()), id: \.element.id) { index, direction in
+                                if index > 0 {
+                                    Rectangle().fill(hairline).frame(height: 0.5).padding(.horizontal, 16)
+                                }
+                                DirectionRow(route: route, direction: direction, followed: followed, toggle: toggle) { previewNotice = true }
+                                    .padding(14)
+                            }
+                        }
+                        .background(.white, in: RoundedRectangle(cornerRadius: 17))
+                        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(edge, lineWidth: 0.8) }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 16)
+            }
+            
+        }
+        .background { InkWashBackdrop().ignoresSafeArea() }
+        .toolbar(.hidden, for: .navigationBar)
+        .alert("实时提醒尚未接入", isPresented: $previewNotice) { Button("知道了", role: .cancel) {} } message: { Text("当前为界面演示，不会发送虚假的公交到站通知。") }
+    }
+}
+
+struct DirectionRow: View {
+    let route: BusRoute
+    let direction: Direction
+    let followed: Set<String>
+    let toggle: (String) -> Void
+    let reminder: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            NavigationLink {
+                DetailPage(route: route, direction: direction, followed: followed.contains(route.id), toggle: { toggle(route.id) })
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    Image(systemName: "bus").font(.system(size: 15)).foregroundStyle(muted)
+                    Text(route.id).font(.system(size: 28, weight: .semibold, design: .default)).monospacedDigit().foregroundStyle(ink)
+                    Text("路").font(.system(size: 15, weight: .medium)).foregroundStyle(ink)
+                    Text("│").font(.system(size: 14)).foregroundStyle(edge).padding(.horizontal, 3)
+                    Text("往 " + direction.destination).font(.system(size: 17, weight: .semibold)).foregroundStyle(orange)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(muted)
+                }
+            }.buttonStyle(.plain)
+            HStack(spacing: 0) {
+                Text("首班 " + direction.first).frame(maxWidth: .infinity)
+                Rectangle().fill(edge.opacity(0.65)).frame(width: 0.5, height: 11)
+                Text("末班 " + direction.last).frame(maxWidth: .infinity)
+                Rectangle().fill(edge.opacity(0.65)).frame(width: 0.5, height: 11)
+                Text("间隔 " + direction.interval + "分钟").frame(maxWidth: .infinity)
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(muted)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .padding(.vertical, 7)
+            .background(Color(white: 0.976), in: RoundedRectangle(cornerRadius: 7))
+            HStack(spacing: 5) {
+                Image(systemName: "mappin.circle.fill").font(.system(size: 13)).foregroundStyle(muted)
+                Text(direction.station).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
+                Spacer(minLength: 4)
+                Text("\(direction.distance)米 · 步行\(direction.walk)分钟").font(.system(size: 12)).foregroundStyle(muted)
+            }.lineLimit(1).minimumScaleFactor(0.75)
+            HStack(alignment: .center, spacing: 12) {
+                arrival(minutes: direction.arrival, label: "还有\(direction.remaining)站", color: arrivalRed)
+                Rectangle().fill(hairline).frame(width: 0.5, height: 38)
+                arrival(minutes: direction.next, label: "下一班 · 还有\(direction.nextRemaining)站", color: ink)
+                Button(action: reminder) {
+                    Image(systemName: "bell").font(.system(size: 21)).foregroundStyle(muted)
+                        .frame(width: 44, height: 44)
+                }.buttonStyle(.plain).accessibilityLabel("上车提醒")
+            }
+            .padding(.top, 2)
+        }
+    }
+    private func arrival(minutes: Int, label: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text("\(minutes)").font(.system(size: 33, weight: .semibold)).monospacedDigit()
+                Text("分钟").font(.system(size: 14, weight: .medium))
+            }.foregroundStyle(color)
+            Text(label).font(.system(size: 12)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.75)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct InkWashBackdrop: View {
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .top) {
+                paper
+                Canvas { context, size in
+                    for layer in 0..<3 {
+                        var hill = Path()
+                        let y = size.height * (0.12 + Double(layer) * 0.028)
+                        hill.move(to: CGPoint(x: 0, y: y))
+                        hill.addQuadCurve(to: CGPoint(x: size.width * 0.55, y: y - 30), control: CGPoint(x: size.width * 0.28, y: y + 8))
+                        hill.addQuadCurve(to: CGPoint(x: size.width, y: y - 4), control: CGPoint(x: size.width * 0.82, y: y - 58))
+                        hill.addLine(to: CGPoint(x: size.width, y: y + 65))
+                        hill.addLine(to: CGPoint(x: 0, y: y + 65))
+                        hill.closeSubpath()
+                        context.fill(hill, with: .color(Color.gray.opacity(0.018 + Double(layer) * 0.008)))
+                    }
+                }
+                .frame(height: geo.size.height)
+            }
+        }
+    }
+}
+
+struct NearbyPage: View {
+    @ObservedObject var location: LocationService
+    var body: some View {
+        VStack(spacing: 16) {
+            ContentUnavailableView("附近站台", systemImage: "mappin.and.ellipse", description: Text("实时站台坐标接口尚未接入。\n" + location.status))
+            Button("重新定位") { location.locate() }.buttonStyle(.bordered)
+            Spacer()
+        }.navigationTitle("附近站台").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct SearchPage: View {
+    let routes: [BusRoute]
+    let followed: Set<String>
+    let toggle: (String) -> Void
+    @State private var query = ""
+    var body: some View {
+        List {
+            Section("演示线路") {
+                ForEach(routes.filter { route in
+                    query.isEmpty || (route.id + "路").contains(query) || route.directions.contains { ($0.destination + $0.station).contains(query) }
+                }) { route in
+                    ForEach(route.directions) { direction in
+                        NavigationLink("\(route.id)路 · 往\(direction.destination)") {
+                            DetailPage(route: route, direction: direction, followed: followed.contains(route.id), toggle: { toggle(route.id) })
+                        }
+                    }
+                }
+            }
+        }.navigationTitle("查询").searchable(text: $query, prompt: "线路或站点")
+    }
+}
+
+struct FollowPage: View {
+    let routes: [BusRoute]
+    let followed: Set<String>
+    let toggle: (String) -> Void
+    var body: some View {
+        List(routes) { route in
+            HStack {
+                Text(route.id + "路").font(.headline)
+                Spacer()
+                Button(followed.contains(route.id) ? "取消关注" : "关注") { toggle(route.id) }
+                    .buttonStyle(.bordered)
+            }
+        }.navigationTitle("关注")
+    }
+}
+
+struct DetailPage: View {
+    let route: BusRoute
+    let direction: Direction
+    let followed: Bool
+    let toggle: () -> Void
+    @State private var isFollowing: Bool
+    init(route: BusRoute, direction: Direction, followed: Bool, toggle: @escaping () -> Void) {
+        self.route = route
+        self.direction = direction
+        self.followed = followed
+        self.toggle = toggle
+        _isFollowing = State(initialValue: followed)
+    }
+    var body: some View {
+        List {
+            Section("运营信息 · 演示") {
+                LabeledContent("始发首班", value: direction.first)
+                LabeledContent("始发末班", value: direction.last)
+                LabeledContent("计划间隔", value: direction.interval + "分钟")
+            }
+            Section("经过站点 · 示意") {
+                ForEach(direction.stops, id: \.self) { Text($0) }
+            }
+            Section("时刻表与行程预测") {
+                Text("等待正式公交数据接口接入，暂不提供虚构时刻表或行程预测。").foregroundStyle(.secondary)
+            }
+            Section {
+                Button(isFollowing ? "取消关注" : "关注线路") { toggle(); isFollowing.toggle() }
+            }
+        }
+        .navigationTitle("\(route.id)路 · 往\(direction.destination)")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
