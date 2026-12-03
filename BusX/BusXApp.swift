@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import UIKit
 
 @main
 struct BusXApp: App {
@@ -52,9 +53,9 @@ struct PreviewBusSource: BusDataSource {
 
 private let ink = Color(red: 0.10, green: 0.13, blue: 0.17)
 private let muted = Color(red: 0.40, green: 0.42, blue: 0.45)
-private let orange = Color(red: 0.83, green: 0.29, blue: 0.025)
-private let arrivalRed = Color(red: 0.85, green: 0.08, blue: 0.10)
-private let paper = Color(red: 0.976, green: 0.975, blue: 0.970)
+private let orange = Color(red: 0.94, green: 0.32, blue: 0.025)
+private let arrivalRed = Color(red: 0.91, green: 0.06, blue: 0.07)
+private let paper = Color(white: 0.987)
 private let edge = Color(red: 0.81, green: 0.82, blue: 0.83)
 private let hairline = Color(red: 0.92, green: 0.92, blue: 0.92)
 
@@ -90,6 +91,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 struct RootView: View {
     @AppStorage("followedRoutes") private var stored = "8,7"
     @StateObject private var location = LocationService()
+    @State private var selectedTab = 0
     private let routes = PreviewBusSource().routes()
     private var followed: Set<String> { Set(stored.split(separator: ",").map(String.init)) }
     private func toggle(_ id: String) {
@@ -98,19 +100,31 @@ struct RootView: View {
         stored = ids.sorted().joined(separator: ",")
     }
     var body: some View {
-        TabView {
+        ZStack {
             NavigationStack {
                 HomeView(routes: routes.filter { followed.contains($0.id) }, location: location, followed: followed, toggle: toggle)
             }
-            .tabItem { Label("首页", systemImage: "house") }
+            .opacity(selectedTab == 0 ? 1 : 0)
+            .allowsHitTesting(selectedTab == 0)
+            .accessibilityHidden(selectedTab != 0)
             NavigationStack {
                 SearchPage(routes: routes, followed: followed, toggle: toggle)
             }
-            .tabItem { Label("查询", systemImage: "magnifyingglass") }
+            .opacity(selectedTab == 1 ? 1 : 0)
+            .allowsHitTesting(selectedTab == 1)
+            .accessibilityHidden(selectedTab != 1)
             NavigationStack {
                 FollowPage(routes: routes, followed: followed, toggle: toggle)
             }
-            .tabItem { Label("关注", systemImage: "star") }
+            .opacity(selectedTab == 2 ? 1 : 0)
+            .allowsHitTesting(selectedTab == 2)
+            .accessibilityHidden(selectedTab != 2)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            BusTabBar(selection: $selectedTab)
+                .padding(.horizontal, 14)
+                .padding(.top, 6)
+                .padding(.bottom, 3)
         }
         .tint(orange)
         .preferredColorScheme(.light)
@@ -126,21 +140,21 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Image(systemName: "mappin").foregroundStyle(orange)
-                Text("绍兴").font(.system(size: 23, weight: .semibold)).foregroundStyle(ink)
-                Text("演示数据").font(.caption).foregroundStyle(muted)
+                MapPinGlyph().fill(orange, style: FillStyle(eoFill: true)).frame(width: 15, height: 21)
+                Text("绍兴").font(.system(size: 21, weight: .semibold)).foregroundStyle(ink)
+                Text("演示数据").font(.system(size: 10)).foregroundStyle(muted)
                 Spacer()
                 NavigationLink {
                     NearbyPage(location: location)
                 } label: {
-                    Label("附近站台", systemImage: "bus.stop").font(.subheadline).foregroundStyle(muted)
+                    Text("附近站台").font(.system(size: 13)).foregroundStyle(muted)
                 }
                 Button { location.locate() } label: {
-                    Image(systemName: "location.circle").font(.title2).foregroundStyle(ink).frame(width: 44, height: 44)
+                    Image(systemName: "scope").font(.system(size: 23, weight: .medium)).foregroundStyle(ink).frame(width: 44, height: 44)
                 }.accessibilityLabel("重新定位")
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 8)
+            .padding(.vertical, 1)
             ScrollView {
                 LazyVStack(spacing: 14) {
                     if routes.isEmpty {
@@ -153,16 +167,18 @@ struct HomeView: View {
                                     Rectangle().fill(hairline).frame(height: 0.5).padding(.horizontal, 16)
                                 }
                                 DirectionRow(route: route, direction: direction, followed: followed, toggle: toggle) { previewNotice = true }
-                                    .padding(14)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
                             }
                         }
                         .background(.white, in: RoundedRectangle(cornerRadius: 17))
-                        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(edge, lineWidth: 0.8) }
+                        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(edge, lineWidth: 1) }
+                        .shadow(color: .black.opacity(0.045), radius: 6, x: 0, y: 3)
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.top, 8)
-                .padding(.bottom, 16)
+                .padding(.top, 5)
+                .padding(.bottom, 12)
             }
             
         }
@@ -179,14 +195,14 @@ struct DirectionRow: View {
     let toggle: (String) -> Void
     let reminder: () -> Void
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 7) {
             NavigationLink {
                 DetailPage(route: route, direction: direction, followed: followed.contains(route.id), toggle: { toggle(route.id) })
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Image(systemName: "bus").font(.system(size: 15)).foregroundStyle(muted)
-                    Text(route.id).font(.system(size: 28, weight: .semibold, design: .default)).monospacedDigit().foregroundStyle(ink)
-                    Text("路").font(.system(size: 15, weight: .medium)).foregroundStyle(ink)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Image(systemName: "bus.fill").font(.system(size: 15)).foregroundStyle(muted)
+                    Text(route.id).font(.system(size: 26, weight: .semibold, design: .default)).monospacedDigit().foregroundStyle(ink)
+                    Text("路").font(.system(size: 14, weight: .medium)).foregroundStyle(ink)
                     Text("│").font(.system(size: 14)).foregroundStyle(edge).padding(.horizontal, 3)
                     Text("往 " + direction.destination).font(.system(size: 17, weight: .semibold)).foregroundStyle(orange)
                     Spacer(minLength: 4)
@@ -203,17 +219,17 @@ struct DirectionRow: View {
             .font(.system(size: 11.5))
             .foregroundStyle(muted)
             .lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.vertical, 7)
-            .background(Color(white: 0.976), in: RoundedRectangle(cornerRadius: 7))
+            .padding(.vertical, 5)
+            .background(Color(white: 0.967), in: RoundedRectangle(cornerRadius: 11))
             HStack(spacing: 5) {
-                Image(systemName: "mappin.circle.fill").font(.system(size: 13)).foregroundStyle(muted)
+                MapPinGlyph().fill(muted, style: FillStyle(eoFill: true)).frame(width: 11, height: 15)
                 Text(direction.station).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
                 Spacer(minLength: 4)
                 Text("\(direction.distance)米 · 步行\(direction.walk)分钟").font(.system(size: 12)).foregroundStyle(muted)
             }.lineLimit(1).minimumScaleFactor(0.75)
             HStack(alignment: .center, spacing: 12) {
                 arrival(minutes: direction.arrival, label: "还有\(direction.remaining)站", color: arrivalRed)
-                Rectangle().fill(hairline).frame(width: 0.5, height: 38)
+                Rectangle().fill(edge.opacity(0.70)).frame(width: 0.6, height: 34)
                 arrival(minutes: direction.next, label: "下一班 · 还有\(direction.nextRemaining)站", color: ink)
                 Button(action: reminder) {
                     Image(systemName: "bell").font(.system(size: 21)).foregroundStyle(muted)
@@ -226,7 +242,7 @@ struct DirectionRow: View {
     private func arrival(minutes: Int, label: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text("\(minutes)").font(.system(size: 33, weight: .semibold)).monospacedDigit()
+                Text("\(minutes)").font(.system(size: 30, weight: .semibold)).monospacedDigit()
                 Text("分钟").font(.system(size: 14, weight: .medium))
             }.foregroundStyle(color)
             Text(label).font(.system(size: 12)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.75)
@@ -234,28 +250,93 @@ struct DirectionRow: View {
     }
 }
 
+private struct MapPinGlyph: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width, h = rect.height
+        var p = Path()
+        p.move(to: CGPoint(x: w * 0.5, y: h))
+        p.addQuadCurve(to: CGPoint(x: 0, y: h * 0.36), control: CGPoint(x: 0, y: h * 0.62))
+        p.addCurve(to: CGPoint(x: w, y: h * 0.36), control1: CGPoint(x: 0, y: -h * 0.12), control2: CGPoint(x: w, y: -h * 0.12))
+        p.addQuadCurve(to: CGPoint(x: w * 0.5, y: h), control: CGPoint(x: w, y: h * 0.62))
+        p.closeSubpath()
+        p.addEllipse(in: CGRect(x: w * 0.34, y: h * 0.20, width: w * 0.32, height: w * 0.32))
+        return p
+    }
+}
+
+private struct BusTabBar: View {
+    @Binding var selection: Int
+    private let labels = ["首页", "查询", "关注"]
+    private let symbols = ["house", "magnifyingglass", "star"]
+    var body: some View {
+        if #available(iOS 26.0, *) {
+            buttons.glassEffect(.regular, in: Capsule())
+        } else {
+            buttons.background(.regularMaterial, in: Capsule())
+                .overlay { Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
+        }
+    }
+    private var buttons: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { index in
+                let active = selection == index
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) { selection = index }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: active && index != 1 ? symbols[index] + ".fill" : symbols[index])
+                            .font(.system(size: 23, weight: .medium))
+                        Text(labels[index]).font(.system(size: 11, weight: .medium))
+                    }
+                    .foregroundStyle(active ? orange : muted)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 51)
+                    .background {
+                        if active { Capsule().fill(orange.opacity(0.075)) }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .padding(5)
+    }
+}
+
 struct InkWashBackdrop: View {
     var body: some View {
         GeometryReader { geo in
-            ZStack(alignment: .top) {
+            ZStack {
                 paper
-                Canvas { context, size in
-                    for layer in 0..<3 {
-                        var hill = Path()
-                        let y = size.height * (0.12 + Double(layer) * 0.028)
-                        hill.move(to: CGPoint(x: 0, y: y))
-                        hill.addQuadCurve(to: CGPoint(x: size.width * 0.55, y: y - 30), control: CGPoint(x: size.width * 0.28, y: y + 8))
-                        hill.addQuadCurve(to: CGPoint(x: size.width, y: y - 4), control: CGPoint(x: size.width * 0.82, y: y - 58))
-                        hill.addLine(to: CGPoint(x: size.width, y: y + 65))
-                        hill.addLine(to: CGPoint(x: 0, y: y + 65))
-                        hill.closeSubpath()
-                        context.fill(hill, with: .color(Color.gray.opacity(0.018 + Double(layer) * 0.008)))
+                VStack(spacing: 0) {
+                    if let top = Self.topImage {
+                        Image(uiImage: top).resizable().scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.width * 0.13)
+                            .clipped()
+                            .opacity(0.65)
+                            .padding(.top, 56)
+                    }
+                    Spacer(minLength: 0)
+                    if let bottom = Self.bottomImage {
+                        Image(uiImage: bottom).resizable().scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.width * 0.43)
+                            .clipped()
+                            .opacity(0.58)
+                            .padding(.bottom, 46)
                     }
                 }
-                .frame(height: geo.size.height)
             }
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
+    // Background-only crops from the approved concept, embedded to avoid network dependency.
+    private static let topImage = Data(base64Encoded: topArt).flatMap { UIImage(data: $0) }
+    private static let bottomImage = Data(base64Encoded: bottomArt).flatMap { UIImage(data: $0) }
+    private static let topArt = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABgREhUSDxgVFBUbGhgdJDwnJCEhJEo1OCw8WE1cW1ZNVVNhbYt2YWeDaFNVeaV6g4+UnJ2cXnSrt6mXtYuZnJX/2wBDARobGyQgJEcnJ0eVZFVklZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZX/wAARCAAdASwDASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAAAAECAwb/xAAgEAEBAQADAAEFAQAAAAAAAAAAARECEiFBMTJRYXGB/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAH/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwD1OjBoNiaaCggKIoAgCpahgGrqGgqW4iWAzeVv08Z7cp8t4dVGZysLLyn3NdU6/wBBmcOW72dpyYskTZPkHU1z352p2l8tQdtHHZ9Na255QdCTGO1anLQVWOx2oNDGroNKzOS6CcuHDly48uXGXlx+22expDQURQZwxQEwUBk9UwGfV2rhgJtUAMMUBMMUBMMUBnquRQGesMaAYz9M9eUvmX+x1Ac5PzIZ75I6AMeSbZ6myfEbyGQHKcbutyWN4Az7+D/GgExMi4AmDRgMi4YAGLgP/9k="
+    private static let bottomArt = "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"
 }
 
 struct NearbyPage: View {
