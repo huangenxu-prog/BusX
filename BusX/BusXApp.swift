@@ -32,11 +32,11 @@ struct BusRoute: Identifiable, Hashable {
     var name: String { String(id.split(separator: "|", maxSplits: 1).first ?? Substring(id)) }
 }
 
-private let ink = Color(red: 0.10, green: 0.13, blue: 0.17)
-private let muted = Color(red: 0.40, green: 0.42, blue: 0.45)
-private let orange = Color(red: 0.94, green: 0.32, blue: 0.025)
-private let arrivalRed = Color(red: 0.91, green: 0.06, blue: 0.07)
-private let edge = Color(red: 0.81, green: 0.82, blue: 0.83)
+private let ink = ShaoxingTheme.ink
+private let muted = ShaoxingTheme.secondary
+private let orange = ShaoxingTheme.green
+private let arrivalRed = ShaoxingTheme.cinnabar
+private let edge = ShaoxingTheme.cardBorder
 
 final class LocationService: NSObject, ObservableObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
@@ -139,7 +139,7 @@ struct RootView: View {
         VStack(spacing: 0) {
         ZStack {
             NavigationStack(path: $homePath) {
-                HomeView(board: board, location: location)
+                HomeView(board: board, location: location, onOpenRoute: { homePath.append($0) })
                     .navigationDestination(for: Destination.self, destination: destination)
             }
             .opacity(selectedTab == 0 ? 1 : 0)
@@ -162,9 +162,9 @@ struct RootView: View {
             .accessibilityHidden(selectedTab != 2)
         }
             if atRoot {
-                BusTabBar(selection: $selectedTab)
-                    .padding(.horizontal, 14)
-                    .padding(.top, 6)
+                ShaoxingTabBar(selection: $selectedTab)
+                    .padding(.horizontal, ShaoxingTheme.Space.tabInset)
+                    .padding(.top, ShaoxingTheme.Space.tabTopGap)
                     .padding(.bottom, 3)
             }
         }
@@ -199,44 +199,36 @@ private struct HomeView: View {
     @ObservedObject var board: StationBoardStore
     @ObservedObject var location: LocationService
     @State private var choosingStation = false
+    let onOpenRoute: (Destination) -> Void
 
-    var body: some View {
-        VStack(spacing: 0) {
-            Button { choosingStation = true } label: {
-                HStack(alignment: .bottom, spacing: 4) {
-                    HomeHeader(dataStatus: board.status, stationTitle: board.stationTitle)
-                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(muted)
-                }
-            }.buttonStyle(.plain)
-                .padding(.horizontal, 20)
-                .padding(.top, 2)
-                .padding(.bottom, 8)
-            GeometryReader { geo in
-                let height = max(145, (geo.size.height - 28) / 3)
-                let width = geo.size.width - 16
-                ScrollView {
-                    LazyVStack(spacing: 10) {
-                        if board.routes.isEmpty {
-                            ContentUnavailableView(board.status, systemImage: "bus",
-                                description: Text("定位后显示本站全部公交，不受关注限制。"))
-                            Button("重新定位并刷新") { location.locate(); board.select(nil) }
-                                .buttonStyle(.bordered)
-                        } else {
-                            ForEach(board.routes) { route in
-                                HomeRouteCard(routeID: route.id, route: route,
-                                              dataStatus: board.status, cardWidth: width, cardHeight: height)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.top, 3)
-                    .padding(.bottom, 5)
-                }
-                .scrollIndicators(.hidden)
-                .refreshable { board.select(board.selectedID) }
+    private var items: [ShaoxingRouteItem] {
+        board.routes.flatMap { route in
+            route.directions.map { direction in
+                ShaoxingRouteItem(id: direction.id,
+                    routeName: route.originalName ?? presentationRouteName(route.name),
+                    destination: direction.displayDestination(routeName: route.name),
+                    arrival: direction.arrival, next: direction.next,
+                    first: direction.first, last: direction.last, fare: direction.fare,
+                    arrivalStatus: direction.arrivalStatus)
             }
         }
-        .background { HomeCanvas().ignoresSafeArea() }
+    }
+
+    var body: some View {
+        ShaoxingHomeView(stationTitle: board.stationTitle, routeCount: board.routes.count,
+                         routes: items, emptyStatus: board.status,
+                         onSelectStation: { choosingStation = true },
+                         onRefresh: { board.select(board.selectedID) },
+                         onRetry: { location.locate(); board.select(nil) },
+                         onOpenRoute: { item in
+                             for route in board.routes {
+                                 if let direction = route.directions.first(where: { $0.id == item.id }) {
+                                     onOpenRoute(.route(lineID: direction.id, label: route.name,
+                                                        stationID: direction.stationID, order: direction.stationOrder))
+                                     return
+                                 }
+                             }
+                         })
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $choosingStation) {
             NavigationStack {
@@ -257,6 +249,8 @@ private struct HomeView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .background(ShaoxingTheme.paper)
                 .navigationTitle("选择当前站台")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -269,140 +263,55 @@ private struct HomeView: View {
     }
 }
 
-private enum HomeArtwork {
-    static func load(_ name: String) -> UIImage? {
-        Bundle.main.url(forResource: name, withExtension: "png")
-            .flatMap { UIImage(contentsOfFile: $0.path) }
+private func presentationRouteName(_ name: String) -> String {
+    if name.range(of: "^[A-Za-z]*[0-9]+$", options: .regularExpression) != nil {
+        return name + "路"
     }
-    static let scene = load("HomeHeaderScene")
-    static let title = load("HomeTitle")
-    static let water = load("HomeWater")
-    static let panels: [String: UIImage] = Dictionary(uniqueKeysWithValues:
-        ["60", "101", "D1001", "61", "63"].compactMap { id in
-            load("Route" + id).map { (id, $0) }
-        })
+    return name
 }
 
 private struct HomeCanvas: View {
-    var body: some View {
-        GeometryReader { geo in
-            ZStack(alignment: .topTrailing) {
-                LinearGradient(colors: [
-                    Color(red: 0.94, green: 0.96, blue: 0.98),
-                    Color(red: 0.90, green: 0.93, blue: 0.96),
-                    Color(red: 0.85, green: 0.91, blue: 0.94)
-                ], startPoint: .top, endPoint: .bottom)
-                if let scene = HomeArtwork.scene {
-                    Image(uiImage: scene)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geo.size.width * 0.57, height: geo.size.width * 0.17)
-                        .clipped()
-                        .mask(LinearGradient(stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: .black, location: 0.14),
-                            .init(color: .black, location: 1)
-                        ], startPoint: .leading, endPoint: .trailing))
-                        .padding(.top, 38)
-                }
-                if let water = HomeArtwork.water {
-                    VStack {
-                        Spacer(minLength: 0)
-                        Image(uiImage: water).resizable()
-                            .frame(width: geo.size.width, height: 48)
-                            .opacity(0.7)
-                            .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
-                    }
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
+    var body: some View { ShaoxingPaperBackground() }
 }
 
+// Read-only section headers; no station-selector affordance on other tabs.
 private struct HomeHeader: View {
     let dataStatus: String
-    var stationTitle: String = "按方向匹配站台"
-    var showsSchedule: Bool = true
+    var stationTitle: String
+    var showsSchedule: Bool = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack {
-                if let title = HomeArtwork.title {
-                    Image(uiImage: title)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 130, alignment: .leading)
-                        .accessibilityLabel("我爱绍兴")
-                } else {
-                    Text("我爱绍兴")
-                        .font(.system(size: 30, weight: .bold, design: .serif))
-                        .foregroundStyle(.black)
+        VStack(alignment: .leading, spacing: ShaoxingTheme.Space.titleGap) {
+            HStack(spacing: ShaoxingTheme.Space.titleGap) {
+                Text("我爱绍兴")
+                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.brand, weight: .bold))
+                    .tracking(ShaoxingTheme.TypeSize.brandTracking)
+                    .foregroundStyle(ink)
+                VStack(spacing: 0) {
+                    Text("绍")
+                    Text("兴")
                 }
-                Spacer()
-            }
-            HStack(spacing: 8) {
-                HStack(spacing: 3) {
-                    Image(systemName: "mappin.circle.fill").foregroundStyle(muted)
-                    Text("绍兴").foregroundStyle(ink)
-                }
-                Rectangle().fill(muted.opacity(0.4)).frame(width: 1, height: 12)
-                Image(systemName: "bus.fill").foregroundStyle(muted)
-                Text(stationTitle).fontWeight(.semibold).foregroundStyle(ink)
+                .font(.system(size: ShaoxingTheme.TypeSize.seal, weight: .semibold))
+                .foregroundStyle(.white)
+                .padding(5)
+                .background(ShaoxingTheme.cinnabar, in: RoundedRectangle(cornerRadius: 3))
+                .accessibilityHidden(true)
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 13))
-            .lineLimit(1)
-            HStack(spacing: 5) {
-                Text(dataStatus)
-                if showsSchedule { Text("· 首末班为始发时刻") }
+            Text(stationTitle)
+                .font(.system(size: ShaoxingTheme.TypeSize.station, weight: .semibold))
+                .foregroundStyle(ink)
+            Text(dataStatus)
+                .font(.system(size: ShaoxingTheme.TypeSize.caption))
+                .foregroundStyle(muted)
+            if showsSchedule {
+                Text("首末班为始发时刻")
+                    .font(.system(size: ShaoxingTheme.TypeSize.caption))
+                    .foregroundStyle(muted)
             }
-            .font(.system(size: 9.5))
-            .foregroundStyle(muted)
-            .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private struct RouteTile: View {
-    let routeID: String
-    let width: CGFloat
-    let height: CGFloat
-    private var name: String { LiveSampleStore.name(routeID) }
-    private var artwork: UIImage? {
-        guard let image = HomeArtwork.panels[name]?.cgImage else { return nil }
-        let y = Int(Double(image.height) * 0.67)
-        guard let crop = image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: image.height - y)) else { return nil }
-        return UIImage(cgImage: crop)
-    }
-    var body: some View {
-        let color = routeColor(name)
-        ZStack(alignment: .bottom) {
-            LinearGradient(colors: [color.opacity(0.79), color], startPoint: .topLeading, endPoint: .bottomTrailing)
-            if let artwork {
-                Image(uiImage: artwork).resizable().scaledToFill()
-                    .frame(width: width, height: height * 0.32)
-                    .clipped()
-                    .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
-            }
-            VStack(spacing: height * 0.06) {
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text(name).font(.system(size: min(39, width * (name.count > 4 ? 0.29 : 0.39)), weight: .bold, design: .default))
-                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-                    if name.allSatisfy(\.isNumber) { Text("路").font(.system(size: 16, weight: .semibold)) }
-                }
-                Image(systemName: "bus.fill").font(.system(size: min(25, width * 0.28), weight: .medium))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.white)
-            .padding(.top, height * 0.15)
-            .padding(.horizontal, 5)
-        }
-        .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .accessibilityLabel(name + "路")
+        .padding(.top, ShaoxingTheme.Space.headerTop)
+        .padding(.bottom, ShaoxingTheme.Space.titleGap)
     }
 }
 
@@ -415,169 +324,18 @@ private extension Direction {
     }
 }
 
-private struct HomeRouteCard: View {
-    let routeID: String
-    let route: BusRoute?
-    let dataStatus: String
-    let cardWidth: CGFloat
-    let cardHeight: CGFloat
-
-    var body: some View {
-        let tileWidth = max(72, cardWidth * 0.263)
-        let contentWidth = cardWidth - tileWidth - 24
-        let count = max(1, route?.directions.count ?? 1)
-        let rowHeight = (cardHeight - 18) / CGFloat(count)
-        HStack(spacing: 10) {
-            HomeRouteTile(routeID: routeID, name: route?.originalName ?? LiveSampleStore.name(routeID), width: tileWidth, height: cardHeight - 14)
-            VStack(spacing: 0) {
-                ForEach(0..<count, id: \.self) { index in
-                    if index > 0 {
-                        Rectangle().fill(edge.opacity(0.7)).frame(height: 0.6)
-                    }
-                    row(at: index, width: contentWidth).frame(height: rowHeight)
-                }
-            }
-            .frame(width: contentWidth)
-        }
-        .padding(7)
-        .frame(width: cardWidth, height: cardHeight)
-        .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 17))
-        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(.white, lineWidth: 1) }
-        .shadow(color: Color.black.opacity(0.13), radius: 5, x: 0, y: 3)
-    }
-
-    @ViewBuilder private func row(at index: Int, width: CGFloat) -> some View {
-        if let route, route.directions.indices.contains(index) {
-            let direction = route.directions[index]
-            NavigationLink(value: Destination.route(lineID: direction.id, label: route.name,
-                                                     stationID: direction.stationID, order: direction.stationOrder)) {
-                HomeDirectionRow(routeName: route.name, direction: direction, index: index, width: width)
-            }.buttonStyle(.plain)
-        } else {
-            HStack {
-                Image(systemName: index == 0 ? "arrow.right.circle.fill" : "arrow.left.circle.fill")
-                    .foregroundStyle(orange)
-                Text(route == nil ? (dataStatus == "正在更新" ? "加载线路" : "线路暂不可用") : "暂无该方向数据")
-                    .font(.system(size: 13)).foregroundStyle(muted)
-                Spacer()
-                Text("—").font(.system(size: 28, weight: .bold)).foregroundStyle(muted)
-            }
-        }
-    }
-}
-
-private struct HomeDirectionRow: View {
-    let routeName: String
-    let direction: Direction
-    let index: Int
-    let width: CGFloat
-
-    var body: some View {
-        let infoWidth = max(100, (width - 13) * 0.66)
-        let arrivalWidth = max(62, width - infoWidth - 13)
-        HStack(spacing: 6) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .center, spacing: 4) {
-                    Image(systemName: index == 0 ? "arrow.right.circle.fill" : "arrow.left.circle.fill")
-                        .font(.system(size: 16, weight: .semibold)).foregroundStyle(orange)
-                    Text("往 " + direction.displayDestination(routeName: routeName))
-                        .font(.system(size: 15, weight: .bold)).foregroundStyle(orange)
-                        .lineLimit(2).minimumScaleFactor(0.78)
-                }
-                HStack(spacing: 4) {
-                    Image(systemName: "mappin.circle.fill").foregroundStyle(muted)
-                    Text(direction.station).lineLimit(1).minimumScaleFactor(0.76)
-                }
-                .font(.system(size: 12)).foregroundStyle(ink)
-                Text("\(direction.first)-\(direction.last)  |  \(direction.fare)")
-                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(ink)
-                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.73)
-            }
-            .frame(width: infoWidth, alignment: .leading)
-            Rectangle().fill(edge.opacity(0.8)).frame(width: 0.6, height: 46)
-            ArrivalView(arrival: direction.arrival, next: direction.next, status: direction.arrivalStatus, homeWording: true)
-                .frame(width: arrivalWidth, alignment: .leading)
-        }
-        .frame(width: width, alignment: .leading)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("查看线路详情")
-    }
-}
-
-private struct ArrivalView: View {
-    let arrival: Int?
-    let next: Int?
-    let status: String
-    var homeWording: Bool = false
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(arrival.map { String($0) } ?? "—")
-                    .font(.system(size: 32, weight: .bold)).monospacedDigit()
-                if arrival != nil {
-                    Text("分钟").font(.system(size: 11, weight: .semibold))
-                }
-            }
-            .foregroundStyle(arrival == nil ? muted : arrivalRed)
-            .lineLimit(1).minimumScaleFactor(0.65)
-            Text(arrival == nil ? status : (next.map { "\(homeWording ? "下趟" : "下一班") \($0)分钟" } ?? (homeWording ? "下趟 —" : "下一班 —")))
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(ink)
-                .lineLimit(2).minimumScaleFactor(0.78)
-        }
-    }
-}
-
-private struct BusTabBar: View {
-    @Binding var selection: Int
-    private let labels = ["首页", "查询", "关注"]
-    private let symbols = ["house", "magnifyingglass", "star"]
-    var body: some View {
-        if #available(iOS 26.0, *) {
-            buttons.glassEffect(.regular, in: Capsule())
-        } else {
-            buttons.background(.regularMaterial, in: Capsule())
-                .overlay { Capsule().strokeBorder(.white.opacity(0.9), lineWidth: 1) }
-                .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 3)
-        }
-    }
-    private var buttons: some View {
-        HStack(spacing: 3) {
-            ForEach(0..<3, id: \.self) { index in
-                let active = selection == index
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) { selection = index }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: active && index != 1 ? symbols[index] + ".fill" : symbols[index])
-                            .font(.system(size: 23, weight: .medium))
-                        Text(labels[index]).font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(active ? orange : muted)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 51)
-                    .background {
-                        if active { Capsule().fill(Color(red: 1.0, green: 0.88, blue: 0.78).opacity(0.62)) }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
-            }
-        }
-        .padding(5)
-    }
-}
-
-
 private struct Surface<Content: View>: View {
     let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
     var body: some View {
-        content.padding(14)
+        content.padding(ShaoxingTheme.Space.cardInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 18))
-            .shadow(color: .black.opacity(0.08), radius: 5, x: 0, y: 3)
+            .background(.white, in: RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius)
+                    .strokeBorder(edge, lineWidth: ShaoxingTheme.Space.borderWidth)
+            }
+            .shadow(color: ink.opacity(0.045), radius: 6, x: 0, y: 3)
     }
 }
 
@@ -620,13 +378,14 @@ private struct SearchPage: View {
                 }
             }
             .padding(14).background(.white, in: Capsule())
-            .padding(.horizontal, 12)
+            .overlay { Capsule().strokeBorder(ShaoxingTheme.stationBorder, lineWidth: 1) }
+            .padding(.horizontal, ShaoxingTheme.Space.listInset)
 
             ScrollView {
                 VStack(spacing: 12) {
                     HStack(spacing: 10) {
                         searchMode(1, title: "查线路", subtitle: "站点、首末时间", symbol: "bus.fill", tint: orange)
-                        searchMode(2, title: "查站点", subtitle: "途经线路、到站", symbol: "mappin.and.ellipse", tint: .blue)
+                        searchMode(2, title: "查站点", subtitle: "途经线路、到站", symbol: "mappin.and.ellipse", tint: ShaoxingTheme.green)
                     }
                     if keyword.isEmpty {
                         if !history.isEmpty {
@@ -663,9 +422,9 @@ private struct SearchPage: View {
                                     ForEach(live.routes.filter { followed.contains($0.id) }) { route in
                                         if let direction = route.directions.first {
                                             NavigationLink(value: Destination.route(lineID: direction.id, label: route.name, stationID: nil, order: nil)) {
-                                                Text(route.name).font(.system(size: 16, weight: .bold))
-                                                    .foregroundStyle(.white).frame(maxWidth: .infinity).padding(.vertical, 10)
-                                                    .background(routeColor(route.name), in: RoundedRectangle(cornerRadius: 9))
+                                                Text(presentationRouteName(route.name)).font(ShaoxingTheme.serif(16, weight: .bold))
+                                                    .foregroundStyle(ShaoxingTheme.green).frame(maxWidth: .infinity).padding(.vertical, 10)
+                                                    .background(ShaoxingTheme.paleGreen, in: RoundedRectangle(cornerRadius: 9))
                                             }.buttonStyle(.plain)
                                         }
                                     }
@@ -686,7 +445,7 @@ private struct SearchPage: View {
                                     if let physical = stop.physicalStId, !physical.isEmpty {
                                         NavigationLink(value: Destination.stop(name: stop.sn, physicalID: physical, namesakeID: stop.namesakeStId)) {
                                             HStack {
-                                                Image(systemName: "bus.fill").foregroundStyle(.blue)
+                                                Image(systemName: "bus.fill").foregroundStyle(ShaoxingTheme.green)
                                                 Text(stop.sn).foregroundStyle(ink)
                                                 Spacer()
                                                 if let distance = stop.distance { Text("约 \(Int(distance)) 米").font(.subheadline).foregroundStyle(muted) }
@@ -701,7 +460,7 @@ private struct SearchPage: View {
                     } else {
                         resultContent
                     }
-                }.padding(.horizontal, 12).padding(.bottom, 12)
+                }.padding(.horizontal, ShaoxingTheme.Space.listInset).padding(.bottom, ShaoxingTheme.Space.listGap)
             }
             .scrollDismissesKeyboard(.interactively)
         }
@@ -818,16 +577,7 @@ private struct SearchPage: View {
     }
 }
 
-private func routeColor(_ name: String) -> Color {
-    switch name {
-    case "60": return Color(red: 0.76, green: 0.21, blue: 0.20)
-    case "101": return .blue
-    case "D1001": return .purple
-    case "61": return .green
-    case "63": return .teal
-    default: return .orange
-    }
-}
+private func routeColor(_ name: String) -> Color { ShaoxingTheme.green }
 
 private struct FollowPage: View {
     @ObservedObject var live: LiveSampleStore
@@ -846,7 +596,8 @@ private struct FollowPage: View {
                     ForEach(LiveSampleStore.sampleRoutes.filter { followed.contains($0) } + followed.subtracting(LiveSampleStore.sampleRoutes).sorted(), id: \.self) { id in
                         Surface {
                             HStack(spacing: 12) {
-                                Text(LiveSampleStore.name(id)).font(.title2.bold()).foregroundStyle(routeColor(LiveSampleStore.name(id)))
+                                Text(presentationRouteName(LiveSampleStore.name(id)))
+                                    .font(ShaoxingTheme.serif(24, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
                                 if let route = live.routes.first(where: { $0.id == id }), let d = route.directions.first {
                                     NavigationLink(value: Destination.route(lineID: d.id, label: route.name, stationID: nil, order: nil)) {
                                         VStack(alignment: .leading) {
@@ -860,7 +611,7 @@ private struct FollowPage: View {
                         }
                     }
                     Button("查询并添加线路", action: openSearch).buttonStyle(.borderedProminent)
-                }.padding(.horizontal, 12)
+                }.padding(.horizontal, ShaoxingTheme.Space.listInset)
             }
         }
         .background { HomeCanvas().ignoresSafeArea() }
@@ -1033,20 +784,21 @@ private struct DetailPage: View {
     var body: some View {
         VStack(spacing: 9) {
             if let route, let d = direction {
-                Surface {
-                    HStack(spacing: 12) {
-                        RouteTile(routeID: route.id, width: 90, height: 99)
-                        VStack(alignment: .leading, spacing: 7) {
-                            Text("往 " + d.displayDestination(routeName: route.name)).font(.headline).foregroundStyle(orange)
-                            Text("乘车站：" + (stop?.sn ?? "未匹配，请选择站点")).font(.subheadline)
-                            Text("首 \(d.first)  末 \(d.last)  |  \(d.fare)").font(.caption).foregroundStyle(ink)
-                            Text("首末班为始发时刻").font(.caption2).foregroundStyle(muted)
-                        }
-                        Spacer(minLength: 3)
-                        ArrivalView(arrival: arrivals.first, next: arrivals.dropFirst().first,
-                                    status: stop == nil ? "请选择站点" : updateStatus).frame(width: 78)
+                VStack(alignment: .leading, spacing: 6) {
+                    RouteCardView(route: ShaoxingRouteItem(
+                        id: d.id, routeName: presentationRouteName(route.name),
+                        destination: d.displayDestination(routeName: route.name),
+                        arrival: arrivals.first, next: arrivals.dropFirst().first,
+                        first: d.first, last: d.last, fare: d.fare,
+                        arrivalStatus: stop == nil ? "请选择站点" : updateStatus))
+                    HStack(spacing: 5) {
+                        Image(systemName: "mappin.and.ellipse").foregroundStyle(ShaoxingTheme.green)
+                        Text("乘车站：" + (stop?.sn ?? "未匹配，请选择站点"))
+                            .font(.subheadline).foregroundStyle(ink)
+                        Spacer(minLength: 0)
                     }
-                }.padding(.horizontal, 8)
+                    Text("首末班为始发时刻").font(.caption2).foregroundStyle(muted)
+                }.padding(.horizontal, ShaoxingTheme.Space.listInset)
                 HStack(spacing: 5) {
                     ForEach(route.directions) { dir in
                         Button { lineID = dir.id } label: {
@@ -1084,7 +836,7 @@ private struct DetailPage: View {
                                                 .foregroundStyle(selected ? orange : ink)
                                             Spacer(minLength: 2)
                                             if positions.contains(station.order) {
-                                                Image(systemName: "bus.fill").foregroundStyle(arrivalRed)
+                                                Image(systemName: "bus.fill").foregroundStyle(ShaoxingTheme.green)
                                             }
                                         }
                                         .padding(.horizontal, 9)
@@ -1107,8 +859,12 @@ private struct DetailPage: View {
                         }
                     }
                 }
-                .background(.white.opacity(0.96), in: RoundedRectangle(cornerRadius: 18))
-                .padding(.horizontal, 8)
+                .background(.white, in: RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius)
+                        .strokeBorder(edge, lineWidth: 1)
+                }
+                .padding(.horizontal, ShaoxingTheme.Space.listInset)
                 HStack {
                     detailAction("刷新", "arrow.clockwise") { nonce += 1 }
                     detailAction("切换方向", "arrow.left.arrow.right") {
@@ -1118,7 +874,9 @@ private struct DetailPage: View {
                         toggle(); following.toggle()
                     }
                 }.padding(6)
-                    .background(.regularMaterial, in: Capsule()).padding(.horizontal, 14)
+                    .background(.white, in: Capsule())
+                    .overlay { Capsule().strokeBorder(ShaoxingTheme.stationBorder, lineWidth: 1) }
+                    .padding(.horizontal, ShaoxingTheme.Space.tabInset)
                     .padding(.bottom, 3)
             } else {
                 ContentUnavailableView("线路数据暂不可用", systemImage: "bus")
@@ -1182,7 +940,7 @@ private struct StationMap: View {
                     if let lat = station.wgsLat, let lng = station.wgsLng,
                        CLLocationCoordinate2DIsValid(CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
                         Marker(station.sn, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng))
-                            .tint(station.id == selected ? orange : .blue)
+                            .tint(station.id == selected ? orange : muted)
                     }
                 }
             }
@@ -1220,6 +978,8 @@ private struct CityDirectoryPage: View {
                 }
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(ShaoxingTheme.paper)
         .navigationTitle("绍兴公交线路")
         .searchable(text: $query, prompt: "搜索已缓存线路")
     }
