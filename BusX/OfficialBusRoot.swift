@@ -6,6 +6,9 @@ private final class OfficialBusStore: ObservableObject {
     @Published var rows: [OfficialTransitAPI.Vehicle] = []
     @Published var status = "点击上方配置官方接口"
     @Published var revision = 0
+    @Published var received: Date?
+    @Published var signMS: Int?
+    @Published var dataMS: Int?
     private var busy = false
     private var generation = UUID()
     var ids: [String] {
@@ -24,7 +27,7 @@ private final class OfficialBusStore: ObservableObject {
         return .init(id: id, routeName: "ID " + id, destination: "终点未知", arrival: nil, next: nil, first: "—", last: "—", fare: "—", arrivalStatus: state)
     }
     func configure(_ key: String) {
-        generation = UUID(); busy = false; rows = []
+        generation = UUID(); busy = false; rows = []; received = nil; signMS = nil; dataMS = nil
         secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
         status = "正在查询官方车辆"; revision += 1
     }
@@ -41,21 +44,20 @@ private final class OfficialBusStore: ObservableObject {
         let token = UUID(); generation = token
         defer { if generation == token { busy = false } }
         do {
-            var records: [OfficialTransitAPI.Vehicle] = []
-            let api = OfficialTransitAPI(secret: secret)
-            for n in 1...5 {
-                let page = try await api.page(n, size: 50)
-                try Task.checkCancellation()
-                guard generation == token else { return }
-                records += page.rows
-                rows = records
-                status = "官方返回 \(records.count) 条记录（第 \(n) 页）"
-                if page.rows.count < 50 { break }
-            }
+            // Start with the exact page size used by the successful web probe.
+            let page = try await OfficialTransitAPI(secret: secret).page(1, size: 10)
+            try Task.checkCancellation()
+            guard generation == token else { return }
+            rows = page.rows
+            received = page.receivedAt
+            signMS = page.signMS
+            dataMS = page.dataMS
+            status = "官方第1页返回 \(rows.count) 条记录 · 验签 \(page.signMS)ms · 数据 \(page.dataMS)ms"
         } catch is CancellationError {
         } catch {
             if generation == token && !Task.isCancelled {
-                rows = []; status = (error as? OfficialTransitAPI.Failure)?.localizedDescription ?? "官方接口查询失败"
+                let reason = (error as? OfficialTransitAPI.Failure)?.localizedDescription ?? "官方接口查询失败"
+                status = rows.isEmpty ? reason : "刷新失败，保留上次车辆记录：" + reason
             }
         }
     }
@@ -90,6 +92,10 @@ struct OfficialBusRoot: View {
                             ShaoxingHomeHeader(stationTitle: tab == 1 ? "线路查询" : "关注线路", routeCount: visibleIDs.count, onSelectStation: { config = true }, officialSource: true)
                             if tab == 1 {
                                 TextField("搜索官方线路 ID", text: $query).padding(12).background(.white, in: Capsule()).padding(.horizontal, 16)
+                            }
+                            Text(store.status).font(.footnote).foregroundStyle(ShaoxingTheme.secondary)
+                            if let received = store.received {
+                                Text("上次成功请求：" + received.formatted(date: .omitted, time: .standard)).font(.footnote)
                             }
                             Text("线路名称与ID尚未建立官方对应关系").font(.footnote).foregroundStyle(ShaoxingTheme.secondary)
                             ScrollView {

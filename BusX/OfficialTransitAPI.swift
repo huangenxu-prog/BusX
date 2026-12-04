@@ -154,10 +154,10 @@ struct OfficialTransitAPI {
         func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? "" }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 20
+        request.timeoutInterval = 25
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.httpBody = params.keys.sorted().map { encode($0) + "=" + encode(params[$0] ?? "") }.joined(separator: "&").data(using: .utf8)
         let started = ProcessInfo.processInfo.systemUptime
         let (data, response) = try await session.data(for: request)
@@ -173,7 +173,11 @@ struct OfficialTransitAPI {
     }
 
     private func call(id: String, business: [String: String]) async throws -> (Any, Int, Int) {
-        let session = URLSession(configuration: .ephemeral)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
         var biz = business
         biz["appsecret"] = secret
