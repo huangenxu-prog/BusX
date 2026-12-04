@@ -168,6 +168,7 @@ struct ShaoxingHomeHeader: View {
     let stationTitle: String
     let routeCount: Int
     let onSelectStation: () -> Void
+    var officialSource = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: ShaoxingTheme.Space.headerGap) {
@@ -216,7 +217,7 @@ struct ShaoxingHomeHeader: View {
             }
             .buttonStyle(.plain)
             .accessibilityHint("切换乘车站")
-            Text("实时公交 · 首末班为始发时刻")
+            Text(officialSource ? "官方车辆记录 · 未验证实时性" : "实时公交 · 首末班为始发时刻")
                 .font(.system(size: ShaoxingTheme.TypeSize.caption))
                 .foregroundStyle(ShaoxingTheme.secondary)
         }
@@ -232,6 +233,7 @@ struct RouteCardView: View {
     var minimumHeight: CGFloat = ShaoxingTheme.Space.cardMinimumHeight
     private var destinationLabel: String {
         // The existing display mapping may already append “方向”.
+        if route.destination == "终点未知" { return route.destination }
         if route.destination.hasPrefix("开往") { return route.destination }
         if route.destination.hasSuffix("方向") { return "开往 " + String(route.destination.dropLast(2)) }
         return "开往 " + route.destination
@@ -407,11 +409,12 @@ struct ShaoxingHomeView: View {
     let onRefresh: () async -> Void
     let onRetry: () -> Void
     let onOpenRoute: (ShaoxingRouteItem) -> Void
+    var officialSource = false
 
     var body: some View {
         VStack(spacing: 0) {
             ShaoxingHomeHeader(stationTitle: stationTitle, routeCount: routeCount,
-                               onSelectStation: onSelectStation)
+                               onSelectStation: onSelectStation, officialSource: officialSource)
             GeometryReader { proxy in
                 let gap = ShaoxingTheme.Space.listGap
                 let visibleCards: CGFloat = 3   // 一屏显示几张卡片
