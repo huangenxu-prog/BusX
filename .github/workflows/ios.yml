@@ -30,6 +30,7 @@ jobs:
         if: github.ref_name == 'integration/shaoxing-data'
         run: |
           test -f build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
+          test -f build/Build/Products/Release-iphoneos/BusX.app/RouteArtwork.jpg
           /usr/libexec/PlistBuddy -c 'Print :endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
       - name: Package unsigned IPA
         run: |

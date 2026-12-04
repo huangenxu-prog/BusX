@@ -109,6 +109,7 @@ struct RootView: View {
                 .padding(.bottom, 3)
         }
         .tint(orange)
+        .background { HomeCanvas().ignoresSafeArea() }
         .preferredColorScheme(.light)
         .task(id: scenePhase) {
             if scenePhase == .active { await live.run() }
@@ -116,123 +117,347 @@ struct RootView: View {
     }
 }
 
+// Compact five-line dashboard: one colored route tile, two directional rows.
 struct HomeView: View {
     let routes: [BusRoute]
     @ObservedObject var location: LocationService
     let followed: Set<String>
     let toggle: (String) -> Void
     let dataStatus: String
-    @State private var previewNotice = false
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                MapPinGlyph().fill(orange, style: FillStyle(eoFill: true)).frame(width: 15, height: 21)
-                Text("绍兴").font(.system(size: 21, weight: .semibold)).foregroundStyle(ink)
-                Text(dataStatus).font(.system(size: 10)).foregroundStyle(muted).lineLimit(1)
-                Spacer()
-                NavigationLink {
-                    NearbyPage(location: location)
-                } label: {
-                    Text("附近站台").font(.system(size: 13)).foregroundStyle(muted)
-                }
-                Button { location.locate() } label: {
-                    Image(systemName: "scope").font(.system(size: 23, weight: .medium)).foregroundStyle(ink).frame(width: 44, height: 44)
-                }.accessibilityLabel("重新定位")
-            }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 1)
-            ScrollView {
-                LazyVStack(spacing: 14) {
-                    if routes.isEmpty {
-                        ContentUnavailableView(followed.isEmpty ? "暂无关注线路" : dataStatus, systemImage: "bus", description: Text(followed.isEmpty ? "在查询或关注页面添加常用公交。" : "平水开发区实时样例，正在获取线路数据。"))
-                    }
-                    ForEach(routes) { route in
-                        VStack(spacing: 0) {
-                            ForEach(Array(route.directions.enumerated()), id: \.element.id) { index, direction in
-                                if index > 0 {
-                                    Rectangle().fill(hairline).frame(height: 0.5).padding(.horizontal, 16)
-                                }
-                                DirectionRow(route: route, direction: direction, followed: followed, toggle: toggle) { previewNotice = true }
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 10)
+            HomeHeader(dataStatus: dataStatus)
+                .padding(.horizontal, 20)
+                .padding(.top, 2)
+                .padding(.bottom, 8)
+            GeometryReader { geo in
+                let height = max(96, min(144, (geo.size.height - 48) / 5))
+                let width = max(280, geo.size.width - 16)
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        if followed.isEmpty {
+                            ContentUnavailableView("暂无关注线路", systemImage: "bus",
+                                description: Text("在关注页面添加常用公交。"))
+                        } else {
+                            ForEach(["60", "101", "D1001", "61", "63"].filter { followed.contains($0) }, id: \.self) { id in
+                                CompactRouteCard(
+                                    routeID: id,
+                                    route: routes.first(where: { $0.id == id }),
+                                    followed: followed, toggle: toggle,
+                                    dataStatus: dataStatus, cardWidth: width, cardHeight: height
+                                )
                             }
                         }
-                        .background(.white, in: RoundedRectangle(cornerRadius: 17))
-                        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(edge, lineWidth: 1) }
-                        .shadow(color: .black.opacity(0.045), radius: 6, x: 0, y: 3)
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 3)
+                    .padding(.bottom, 5)
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 5)
-                .padding(.bottom, 12)
+                .scrollIndicators(.hidden)
             }
-            
         }
-        .background { InkWashBackdrop().ignoresSafeArea() }
+        .background { HomeCanvas().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
-        .alert("实时提醒尚未接入", isPresented: $previewNotice) { Button("知道了", role: .cancel) {} } message: { Text("当前为真实公交数据样例，提醒功能尚未接入。") }
     }
 }
 
-struct DirectionRow: View {
-    let route: BusRoute
-    let direction: Direction
-    let followed: Set<String>
-    let toggle: (String) -> Void
-    let reminder: () -> Void
+private enum HomeArtwork {
+    static let atlas: UIImage? = Bundle.main.url(forResource: "RouteArtwork", withExtension: "jpg")
+        .flatMap { UIImage(contentsOfFile: $0.path) }
+    static func crop(_ rect: CGRect) -> UIImage? {
+        guard let cg = atlas?.cgImage?.cropping(to: rect) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+    static let scene = crop(CGRect(x: 0, y: 0, width: 250, height: 83))
+    static let water = crop(CGRect(x: 0, y: 67, width: 250, height: 16))
+    static let panels: [UIImage?] = (0..<5).map { index in
+        crop(CGRect(x: index * 50, y: 83, width: 50, height: 56))
+    }
+}
+
+private struct HomeCanvas: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            NavigationLink {
-                DetailPage(route: route, direction: direction, followed: followed.contains(route.id), toggle: { toggle(route.id) })
-            } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Image(systemName: "bus.fill").font(.system(size: 15)).foregroundStyle(muted)
-                    Text(route.id).font(.system(size: 26, weight: .semibold, design: .default)).monospacedDigit().foregroundStyle(ink)
-                    Text("路").font(.system(size: 14, weight: .medium)).foregroundStyle(ink)
-                    Text("│").font(.system(size: 14)).foregroundStyle(edge).padding(.horizontal, 3)
-                    Text("往 " + direction.destination).font(.system(size: 17, weight: .semibold)).foregroundStyle(orange)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .medium)).foregroundStyle(muted)
+        GeometryReader { geo in
+            ZStack(alignment: .topTrailing) {
+                LinearGradient(colors: [
+                    Color(red: 0.94, green: 0.96, blue: 0.98),
+                    Color(red: 0.90, green: 0.93, blue: 0.96),
+                    Color(red: 0.85, green: 0.91, blue: 0.94)
+                ], startPoint: .top, endPoint: .bottom)
+                if let scene = HomeArtwork.scene {
+                    Image(uiImage: scene)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width * 0.68, height: 112)
+                        .clipped()
+                        .mask(LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: 0.36),
+                            .init(color: .black, location: 1)
+                        ], startPoint: .leading, endPoint: .trailing))
+                        .padding(.top, 24)
                 }
-            }.buttonStyle(.plain)
-            HStack(spacing: 0) {
-                Text("首班 " + direction.first).frame(maxWidth: .infinity)
-                Rectangle().fill(edge.opacity(0.65)).frame(width: 0.5, height: 11)
-                Text("末班 " + direction.last).frame(maxWidth: .infinity)
-                Rectangle().fill(edge.opacity(0.65)).frame(width: 0.5, height: 11)
-                Text(direction.interval == "—" ? "间隔 —" : "间隔 " + direction.interval + "分钟").frame(maxWidth: .infinity)
+                if let water = HomeArtwork.water {
+                    VStack {
+                        Spacer(minLength: 0)
+                        Image(uiImage: water).resizable()
+                            .frame(width: geo.size.width, height: 102)
+                            .opacity(0.7)
+                            .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
+                    }
+                }
             }
-            .font(.system(size: 11.5))
-            .foregroundStyle(muted)
-            .lineLimit(1).minimumScaleFactor(0.8)
-            .padding(.vertical, 5)
-            .background(Color(white: 0.967), in: RoundedRectangle(cornerRadius: 11))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct HomeHeader: View {
+    let dataStatus: String
+    private var titleFont: Font {
+        if UIFont(name: "STKaiti", size: 31) != nil {
+            return .custom("STKaiti", size: 31)
+        }
+        return .system(size: 30, weight: .bold, design: .serif)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 5) {
-                MapPinGlyph().fill(muted, style: FillStyle(eoFill: true)).frame(width: 11, height: 15)
-                Text(direction.station).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
-                Spacer(minLength: 4)
-                Text("固定测试站").font(.system(size: 12)).foregroundStyle(muted)
-            }.lineLimit(1).minimumScaleFactor(0.75)
-            HStack(alignment: .center, spacing: 12) {
-                arrival(minutes: direction.arrival, label: direction.arrivalStatus, color: direction.arrival == nil ? muted : arrivalRed)
-                Rectangle().fill(edge.opacity(0.70)).frame(width: 0.6, height: 34)
-                arrival(minutes: direction.next, label: direction.next == nil ? "下一班 · 暂无预测" : "下一班 · 预计到站", color: ink)
-                Button(action: reminder) {
-                    Image(systemName: "bell").font(.system(size: 21)).foregroundStyle(muted)
-                        .frame(width: 44, height: 44)
-                }.buttonStyle(.plain).accessibilityLabel("上车提醒")
+                Text("我爱绍兴").font(titleFont).fontWeight(.bold).foregroundStyle(.black)
+                VStack(spacing: 0) {
+                    Text("绍")
+                    Text("兴")
+                }
+                .font(.system(size: 8, weight: .medium, design: .serif))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 3)
+                .padding(.vertical, 3)
+                .background(Color(red: 0.67, green: 0.16, blue: 0.16), in: RoundedRectangle(cornerRadius: 3))
+                .accessibilityHidden(true)
+                Spacer()
             }
-            .padding(.top, 2)
+            HStack(spacing: 8) {
+                HStack(spacing: 3) {
+                    Image(systemName: "mappin.circle.fill").foregroundStyle(muted)
+                    Text("绍兴").foregroundStyle(ink)
+                }
+                Rectangle().fill(muted.opacity(0.4)).frame(width: 1, height: 12)
+                Image(systemName: "bus.fill").foregroundStyle(muted)
+                Text("平水开发区站").fontWeight(.semibold).foregroundStyle(ink)
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 13))
+            .lineLimit(1)
+            HStack(spacing: 5) {
+                Text(dataStatus)
+                Text("· 首末班为始发时刻")
+            }
+            .font(.system(size: 9.5))
+            .foregroundStyle(muted)
+            .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct RoutePalette {
+    let start: Color
+    let end: Color
+    let index: Int
+
+    static func forRoute(_ id: String) -> Self {
+        switch id {
+        case "60": return .init(start: Color(red: 0.74, green: 0.23, blue: 0.21), end: Color(red: 0.83, green: 0.38, blue: 0.30), index: 0)
+        case "101": return .init(start: Color(red: 0.18, green: 0.39, blue: 0.66), end: Color(red: 0.30, green: 0.56, blue: 0.76), index: 1)
+        case "D1001": return .init(start: Color(red: 0.43, green: 0.24, blue: 0.65), end: Color(red: 0.60, green: 0.40, blue: 0.79), index: 2)
+        case "61": return .init(start: Color(red: 0.31, green: 0.48, blue: 0.28), end: Color(red: 0.52, green: 0.65, blue: 0.40), index: 3)
+        default: return .init(start: Color(red: 0.13, green: 0.44, blue: 0.51), end: Color(red: 0.28, green: 0.59, blue: 0.65), index: 4)
         }
     }
-    private func arrival(minutes: Int?, label: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(minutes.map { String($0) } ?? "—").font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                if minutes != nil { Text("分钟").font(.system(size: 14, weight: .medium)) }
-            }.foregroundStyle(color)
-            Text(label).font(.system(size: 12)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.75)
-        }.frame(maxWidth: .infinity, alignment: .leading)
+}
+
+private struct RouteTile: View {
+    let routeID: String
+    let width: CGFloat
+    let height: CGFloat
+
+    var body: some View {
+        let palette = RoutePalette.forRoute(routeID)
+        ZStack(alignment: .bottom) {
+            LinearGradient(colors: [palette.start, palette.end], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let art = HomeArtwork.panels[palette.index] {
+                Image(uiImage: art).resizable().scaledToFill()
+                    .frame(width: width, height: height * 0.35)
+                    .clipped()
+                    .mask(LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .white, location: 0.42),
+                        .init(color: .white, location: 1)
+                    ], startPoint: .top, endPoint: .bottom))
+            }
+            VStack(spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(routeID)
+                        .font(.system(size: routeID == "D1001" ? 22 : 29, weight: .semibold, design: .default))
+                        .tracking(-1.0)
+                        .monospacedDigit()
+                    if routeID != "D1001" {
+                        Text("路").font(.system(size: 14, weight: .semibold))
+                    }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                Image(systemName: "bus.fill")
+                    .font(.system(size: 19, weight: .regular))
+                    .padding(.top, 1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 3)
+            .padding(.top, 6)
+        }
+        .frame(width: width, height: height)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .accessibilityLabel(routeID + "路")
+    }
+}
+
+private struct CompactRouteCard: View {
+    let routeID: String
+    let route: BusRoute?
+    let followed: Set<String>
+    let toggle: (String) -> Void
+    let dataStatus: String
+    let cardWidth: CGFloat
+    let cardHeight: CGFloat
+
+    var body: some View {
+        let tileWidth = min(84, max(61, cardWidth * 0.205))
+        let contentWidth = max(180, cardWidth - tileWidth - 24)
+        let rowHeight = (cardHeight - 17) / 2
+        HStack(spacing: 8) {
+            RouteTile(routeID: routeID, width: tileWidth, height: cardHeight - 14)
+            VStack(spacing: 0) {
+                row(at: 0, width: contentWidth).frame(height: rowHeight)
+                Rectangle().fill(Color(red: 0.86, green: 0.88, blue: 0.90)).frame(height: 0.6)
+                row(at: 1, width: contentWidth).frame(height: rowHeight)
+            }
+            .frame(width: contentWidth)
+        }
+        .padding(7)
+        .frame(width: cardWidth, height: cardHeight)
+        .background(.white.opacity(0.94), in: RoundedRectangle(cornerRadius: 15))
+        .overlay {
+            RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.95), lineWidth: 1)
+        }
+        .shadow(color: Color(red: 0.23, green: 0.30, blue: 0.37).opacity(0.16), radius: 5, x: 0, y: 3)
+    }
+
+    @ViewBuilder private func row(at index: Int, width: CGFloat) -> some View {
+        if let route, route.directions.indices.contains(index) {
+            let direction = route.directions[index]
+            NavigationLink {
+                DetailPage(route: route, direction: direction, followed: followed.contains(routeID),
+                           toggle: { toggle(routeID) })
+            } label: {
+                CompactDirectionRow(routeID: routeID, direction: direction, index: index, width: width)
+            }
+            .buttonStyle(.plain)
+        } else {
+            HStack(spacing: 4) {
+                Image(systemName: index == 0 ? "arrow.right.circle.fill" : "arrow.left.circle.fill")
+                    .foregroundStyle(orange)
+                Text(dataStatus == "实时样例" ? "方向数据暂缺" : "方向加载中")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(muted)
+                Spacer()
+                Text("—").font(.system(size: 23, weight: .semibold)).foregroundStyle(muted)
+                Spacer(minLength: 4)
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+private struct CompactDirectionRow: View {
+    let routeID: String
+    let direction: Direction
+    let index: Int
+    let width: CGFloat
+
+    private var destination: String {
+        if routeID == "D1001" && direction.destination.contains("鉴湖街道办事处") {
+            return "地铁栖湖站方向"
+        }
+        return direction.destination
+    }
+
+    var body: some View {
+        let directionWidth = width * 0.46
+        let etaWidth = width * 0.27
+        let lastWidth = max(45, width - directionWidth - etaWidth - 10)
+        HStack(spacing: 3) {
+            HStack(alignment: .top, spacing: 4) {
+                Image(systemName: index == 0 ? "arrow.right.circle.fill" : "arrow.left.circle.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.99, green: 0.53, blue: 0.13))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("往 " + destination)
+                        .font(.system(size: 13.5, weight: .bold))
+                        .foregroundStyle(orange)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.58)
+                    Text("当前站：" + direction.station + "站")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(ink.opacity(0.85))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("首班 " + direction.first)
+                        .font(.system(size: 10))
+                        .foregroundStyle(ink.opacity(0.85))
+                        .monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(width: directionWidth, alignment: .leading)
+            Rectangle().fill(edge.opacity(0.8)).frame(width: 0.6, height: 29)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(direction.arrival.map { String($0) } ?? "—")
+                        .font(.system(size: 25, weight: .bold))
+                        .monospacedDigit()
+                    if direction.arrival != nil {
+                        Text("分钟").font(.system(size: 10.5, weight: .semibold))
+                    }
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+                .foregroundStyle(direction.arrival == nil ? muted : arrivalRed)
+                Text(direction.next.map { "下一班 \($0)分钟" } ?? (direction.arrival == nil ? direction.arrivalStatus : "下一班 —"))
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .frame(width: etaWidth, alignment: .leading)
+            Text("末班 " + direction.last)
+                .font(.system(size: 10.5, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.67)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 5)
+                .frame(width: lastWidth)
+                .background(Color(red: 0.92, green: 0.93, blue: 0.94), in: Capsule())
+        }
+        .frame(width: width, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("往\(direction.destination)，当前站\(direction.station)，\(direction.arrival.map { "\($0)分钟到站" } ?? direction.arrivalStatus)，下一班\(direction.next.map { "\($0)分钟" } ?? "暂无预测")，始发首班\(direction.first)，始发末班\(direction.last)")
     }
 }
 
@@ -279,7 +504,7 @@ private struct BusTabBar: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: 51)
                     .background {
-                        if active { Capsule().fill(orange.opacity(0.075)) }
+                        if active { Capsule().fill(Color(red: 1.0, green: 0.88, blue: 0.78).opacity(0.62)) }
                     }
                     .contentShape(Capsule())
                 }
