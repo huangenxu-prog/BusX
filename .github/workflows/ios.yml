@@ -39,7 +39,22 @@ jobs:
       - name: Compile for iPhone
         run: |
           set -o pipefail
-          xcodebuild -project BusX.xcodeproj -scheme BusX -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log
+          xcodebuild -project BusX.xcodeproj -scheme BusX -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPRESS_PNG_FILES=NO build | tee build.log
+      - name: Preserve original PNG resources before packaging
+        if: github.ref_name == 'integration/shaoxing-data'
+        run: |
+          set -euo pipefail
+          app=build/Build/Products/Release-iphoneos/BusX.app
+          for name in HomeHeaderScene HomeTitle HomeWater Route60 Route101 RouteD1001 Route61 Route63; do
+            test -s "$app/$name.png"
+            # Xcode may strip metadata even without PNG compression.
+            # The bundle is unsigned; restore exact source bytes before signing.
+            if ! cmp -s "BusX/$name.png" "$app/$name.png"; then
+              cp "BusX/$name.png" "$app/$name.png"
+            fi
+            cmp "BusX/$name.png" "$app/$name.png"
+            echo "Verified original bytes: $name.png"
+          done
       - name: Verify bundled sample configuration
         if: github.ref_name == 'integration/shaoxing-data'
         run: |
