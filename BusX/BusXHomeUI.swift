@@ -297,7 +297,9 @@ struct RouteCardView: View {
 
     private var routeName: some View {
         Text(verbatim: nameParts.main)
-            .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.route, weight: .bold))
+            // Consistent system glyph metrics for mixed digits, Latin letters and Chinese.
+            .font(.system(size: ShaoxingTheme.TypeSize.route, weight: .bold))
+            .monospacedDigit()
             .foregroundStyle(ShaoxingTheme.green)
     }
     private var direction: some View {

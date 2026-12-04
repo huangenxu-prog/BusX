@@ -206,7 +206,7 @@ private struct HomeView: View {
         board.routes.flatMap { route in
             route.directions.map { direction in
                 ShaoxingRouteItem(id: direction.id,
-                    routeName: route.originalName ?? presentationRouteName(route.name),
+                    routeName: presentationRouteName(route.originalName ?? route.name),
                     destination: direction.displayDestination(routeName: route.name),
                     arrival: direction.arrival, next: direction.next,
                     first: direction.first, last: direction.last, fare: direction.fare,
@@ -264,11 +264,16 @@ private struct HomeView: View {
     }
 }
 
+// Presentation only: retain the original route identifiers and API names.
 private func presentationRouteName(_ name: String) -> String {
-    if name.range(of: "^[A-Za-z]*[0-9]+$", options: .regularExpression) != nil {
-        return name + "路"
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let bracket = trimmed.firstIndex(where: { "（(".contains($0) }) ?? trimmed.endIndex
+    let main = String(trimmed[..<bracket]).trimmingCharacters(in: .whitespaces)
+    let suffix = String(trimmed[bracket...])
+    if main.range(of: "^[A-Za-z]*[0-9]+[A-Za-z]*$", options: .regularExpression) != nil {
+        return main + "路" + suffix
     }
-    return name
+    return trimmed
 }
 
 private struct HomeCanvas: View {
@@ -531,7 +536,7 @@ private struct SearchPage: View {
                         Text("公交线路").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
                         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                             VStack(alignment: .leading, spacing: 7) {
-                                Text(line.name).font(.system(size: ShaoxingTheme.TypeSize.resultTitle, weight: .bold)).foregroundStyle(ink)
+                                Text(verbatim: presentationRouteName(line.name)).font(.system(size: ShaoxingTheme.TypeSize.resultTitle, weight: .bold)).foregroundStyle(ink)
                                 if let directions = line.directions, !directions.isEmpty {
                                     ForEach(directions, id: \.lineId) { d in
                                         NavigationLink(value: Destination.route(lineID: d.lineId, label: line.name, stationID: nil, order: nil)) {
@@ -696,7 +701,7 @@ private struct StopLineLink: View {
     var body: some View {
         NavigationLink(value: target) {
             HStack {
-                Text(verbatim: line.name).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundColor(ink)
+                Text(verbatim: presentationRouteName(line.name)).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundColor(ink)
                 Text(verbatim: destinationText).foregroundColor(orange)
                 Spacer()
                 Image(systemName: "chevron.right").foregroundColor(muted)
@@ -789,7 +794,7 @@ private struct DetailPage: View {
             if let route, let d = direction {
                 VStack(alignment: .leading, spacing: 6) {
                     RouteCardView(route: ShaoxingRouteItem(
-                        id: d.id, routeName: presentationRouteName(route.name),
+                        id: d.id, routeName: presentationRouteName(route.originalName ?? route.name),
                         destination: d.displayDestination(routeName: route.name),
                         arrival: arrivals.first, next: arrivals.dropFirst().first,
                         first: d.first, last: d.last, fare: d.fare,
@@ -886,7 +891,7 @@ private struct DetailPage: View {
             }
         }
         .background { HomeCanvas().ignoresSafeArea() }
-        .navigationTitle((route?.name ?? LiveSampleStore.name(routeKey)) + "路")
+        .navigationTitle(presentationRouteName(route?.name ?? LiveSampleStore.name(routeKey)))
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $mapVisible) {
             if let d = direction { StationMap(stations: d.stations, selected: stop?.id) }
@@ -972,7 +977,7 @@ private struct CityDirectoryPage: View {
             ForEach(filtered) { line in
                 NavigationLink(value: Destination.route(lineID: line.lineId, label: line.name, stationID: nil, order: nil)) {
                     HStack {
-                        Text(line.name).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundStyle(routeColor(line.name))
+                        Text(verbatim: presentationRouteName(line.name)).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundStyle(routeColor(line.name))
                         Spacer()
                         if let d = line.directions?.first {
                             Text(d.startSn + " — " + d.endSn).font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
