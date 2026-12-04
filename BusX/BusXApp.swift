@@ -16,39 +16,19 @@ struct Direction: Identifiable, Hashable {
     let last: String
     let interval: String
     let station: String
-    let distance: Int
-    let walk: Int
-    let arrival: Int
-    let remaining: Int
-    let next: Int
-    let nextRemaining: Int
+    let distance: Int?
+    let walk: Int?
+    let arrival: Int?
+    let remaining: Int?
+    let next: Int?
+    let nextRemaining: Int?
     let stops: [String]
+    let arrivalStatus: String
 }
 
 struct BusRoute: Identifiable, Hashable {
     let id: String
     let directions: [Direction]
-}
-
-enum PreviewData {
-    static let routes = [
-        BusRoute(id: "8", directions: [
-            Direction(id: "8-a", destination: "火车站", first: "06:00", last: "21:30", interval: "10–15", station: "鲁迅故里站", distance: 180, walk: 3, arrival: 6, remaining: 2, next: 18, nextRemaining: 8, stops: ["示例始发站", "鲁迅故里站", "火车站"]),
-            Direction(id: "8-b", destination: "城东公交站", first: "06:20", last: "22:00", interval: "12–18", station: "鲁迅故里站", distance: 220, walk: 4, arrival: 3, remaining: 1, next: 15, nextRemaining: 6, stops: ["火车站", "鲁迅故里站", "城东公交站"])
-        ]),
-        BusRoute(id: "7", directions: [
-            Direction(id: "7-a", destination: "客运中心", first: "06:10", last: "21:40", interval: "10–15", station: "城市广场站", distance: 260, walk: 4, arrival: 5, remaining: 2, next: 17, nextRemaining: 7, stops: ["示例始发站", "城市广场站", "客运中心"]),
-            Direction(id: "7-b", destination: "人民医院", first: "06:30", last: "22:10", interval: "12–18", station: "城市广场站", distance: 300, walk: 5, arrival: 8, remaining: 3, next: 20, nextRemaining: 9, stops: ["客运中心", "城市广场站", "人民医院"])
-        ])
-    ]
-}
-
-// Preview source deliberately separate from any future live provider.
-protocol BusDataSource {
-    func routes() -> [BusRoute]
-}
-struct PreviewBusSource: BusDataSource {
-    func routes() -> [BusRoute] { PreviewData.routes }
 }
 
 private let ink = Color(red: 0.10, green: 0.13, blue: 0.17)
@@ -83,16 +63,18 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         else if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted { status = "定位权限未开启" }
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        status = locations.isEmpty ? "定位不可用" : "定位成功 · 站点数据待接入"
+        status = locations.isEmpty ? "定位不可用" : "定位成功 · 样例使用固定站台"
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) { status = "定位失败，请重试" }
 }
 
 struct RootView: View {
-    @AppStorage("followedRoutes") private var stored = "8,7"
+    @AppStorage("pingshuiSampleFollowedRoutes") private var stored = "60,61,63,101,D1001"
+    @StateObject private var live = LiveSampleStore()
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var location = LocationService()
     @State private var selectedTab = 0
-    private let routes = PreviewBusSource().routes()
+    private var routes: [BusRoute] { live.routes }
     private var followed: Set<String> { Set(stored.split(separator: ",").map(String.init)) }
     private func toggle(_ id: String) {
         var ids = followed
@@ -102,7 +84,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             NavigationStack {
-                HomeView(routes: routes.filter { followed.contains($0.id) }, location: location, followed: followed, toggle: toggle)
+                HomeView(routes: routes.filter { followed.contains($0.id) }, location: location, followed: followed, toggle: toggle, dataStatus: live.status)
             }
             .opacity(selectedTab == 0 ? 1 : 0)
             .allowsHitTesting(selectedTab == 0)
@@ -128,6 +110,9 @@ struct RootView: View {
         }
         .tint(orange)
         .preferredColorScheme(.light)
+        .task(id: scenePhase) {
+            if scenePhase == .active { await live.run() }
+        }
     }
 }
 
@@ -136,13 +121,14 @@ struct HomeView: View {
     @ObservedObject var location: LocationService
     let followed: Set<String>
     let toggle: (String) -> Void
+    let dataStatus: String
     @State private var previewNotice = false
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 MapPinGlyph().fill(orange, style: FillStyle(eoFill: true)).frame(width: 15, height: 21)
                 Text("绍兴").font(.system(size: 21, weight: .semibold)).foregroundStyle(ink)
-                Text("演示数据").font(.system(size: 10)).foregroundStyle(muted)
+                Text(dataStatus).font(.system(size: 10)).foregroundStyle(muted).lineLimit(1)
                 Spacer()
                 NavigationLink {
                     NearbyPage(location: location)
@@ -158,7 +144,7 @@ struct HomeView: View {
             ScrollView {
                 LazyVStack(spacing: 14) {
                     if routes.isEmpty {
-                        ContentUnavailableView("暂无关注线路", systemImage: "bus", description: Text("在查询或关注页面添加常用公交。"))
+                        ContentUnavailableView(followed.isEmpty ? "暂无关注线路" : dataStatus, systemImage: "bus", description: Text(followed.isEmpty ? "在查询或关注页面添加常用公交。" : "平水开发区实时样例，正在获取线路数据。"))
                     }
                     ForEach(routes) { route in
                         VStack(spacing: 0) {
@@ -184,7 +170,7 @@ struct HomeView: View {
         }
         .background { InkWashBackdrop().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
-        .alert("实时提醒尚未接入", isPresented: $previewNotice) { Button("知道了", role: .cancel) {} } message: { Text("当前为界面演示，不会发送虚假的公交到站通知。") }
+        .alert("实时提醒尚未接入", isPresented: $previewNotice) { Button("知道了", role: .cancel) {} } message: { Text("当前为真实公交数据样例，提醒功能尚未接入。") }
     }
 }
 
@@ -214,7 +200,7 @@ struct DirectionRow: View {
                 Rectangle().fill(edge.opacity(0.65)).frame(width: 0.5, height: 11)
                 Text("末班 " + direction.last).frame(maxWidth: .infinity)
                 Rectangle().fill(edge.opacity(0.65)).frame(width: 0.5, height: 11)
-                Text("间隔 " + direction.interval + "分钟").frame(maxWidth: .infinity)
+                Text(direction.interval == "—" ? "间隔 —" : "间隔 " + direction.interval + "分钟").frame(maxWidth: .infinity)
             }
             .font(.system(size: 11.5))
             .foregroundStyle(muted)
@@ -225,12 +211,12 @@ struct DirectionRow: View {
                 MapPinGlyph().fill(muted, style: FillStyle(eoFill: true)).frame(width: 11, height: 15)
                 Text(direction.station).font(.system(size: 14, weight: .semibold)).foregroundStyle(ink)
                 Spacer(minLength: 4)
-                Text("\(direction.distance)米 · 步行\(direction.walk)分钟").font(.system(size: 12)).foregroundStyle(muted)
+                Text("固定测试站").font(.system(size: 12)).foregroundStyle(muted)
             }.lineLimit(1).minimumScaleFactor(0.75)
             HStack(alignment: .center, spacing: 12) {
-                arrival(minutes: direction.arrival, label: "还有\(direction.remaining)站", color: arrivalRed)
+                arrival(minutes: direction.arrival, label: direction.arrivalStatus, color: direction.arrival == nil ? muted : arrivalRed)
                 Rectangle().fill(edge.opacity(0.70)).frame(width: 0.6, height: 34)
-                arrival(minutes: direction.next, label: "下一班 · 还有\(direction.nextRemaining)站", color: ink)
+                arrival(minutes: direction.next, label: direction.next == nil ? "下一班 · 暂无预测" : "下一班 · 预计到站", color: ink)
                 Button(action: reminder) {
                     Image(systemName: "bell").font(.system(size: 21)).foregroundStyle(muted)
                         .frame(width: 44, height: 44)
@@ -239,11 +225,11 @@ struct DirectionRow: View {
             .padding(.top, 2)
         }
     }
-    private func arrival(minutes: Int, label: String, color: Color) -> some View {
+    private func arrival(minutes: Int?, label: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text("\(minutes)").font(.system(size: 30, weight: .semibold)).monospacedDigit()
-                Text("分钟").font(.system(size: 14, weight: .medium))
+                Text(minutes.map { String($0) } ?? "—").font(.system(size: 30, weight: .semibold)).monospacedDigit()
+                if minutes != nil { Text("分钟").font(.system(size: 14, weight: .medium)) }
             }.foregroundStyle(color)
             Text(label).font(.system(size: 12)).foregroundStyle(muted).lineLimit(1).minimumScaleFactor(0.75)
         }.frame(maxWidth: .infinity, alignment: .leading)
@@ -343,7 +329,7 @@ struct NearbyPage: View {
     @ObservedObject var location: LocationService
     var body: some View {
         VStack(spacing: 16) {
-            ContentUnavailableView("附近站台", systemImage: "mappin.and.ellipse", description: Text("实时站台坐标接口尚未接入。\n" + location.status))
+            ContentUnavailableView("附近站台", systemImage: "mappin.and.ellipse", description: Text("此样例固定使用平水开发区站，附近站台功能尚未接入。\n" + location.status))
             Button("重新定位") { location.locate() }.buttonStyle(.bordered)
             Spacer()
         }.navigationTitle("附近站台").navigationBarTitleDisplayMode(.inline)
@@ -357,7 +343,7 @@ struct SearchPage: View {
     @State private var query = ""
     var body: some View {
         List {
-            Section("演示线路") {
+            Section("平水实时样例线路") {
                 ForEach(routes.filter { route in
                     query.isEmpty || (route.id + "路").contains(query) || route.directions.contains { ($0.destination + $0.station).contains(query) }
                 }) { route in
@@ -403,16 +389,16 @@ struct DetailPage: View {
     }
     var body: some View {
         List {
-            Section("运营信息 · 演示") {
+            Section("运营信息") {
                 LabeledContent("始发首班", value: direction.first)
                 LabeledContent("始发末班", value: direction.last)
-                LabeledContent("计划间隔", value: direction.interval + "分钟")
+                LabeledContent("计划间隔", value: direction.interval == "—" ? "暂无数据" : direction.interval + "分钟")
             }
-            Section("经过站点 · 示意") {
-                ForEach(direction.stops, id: \.self) { Text($0) }
+            Section("经过站点") {
+                ForEach(Array(direction.stops.enumerated()), id: \.offset) { item in Text(item.element) }
             }
             Section("时刻表与行程预测") {
-                Text("等待正式公交数据接口接入，暂不提供虚构时刻表或行程预测。").foregroundStyle(.secondary)
+                Text("详细时刻表与行程预测尚未接入。").foregroundStyle(.secondary)
             }
             Section {
                 Button(isFollowing ? "取消关注" : "关注线路") { toggle(); isFollowing.toggle() }
