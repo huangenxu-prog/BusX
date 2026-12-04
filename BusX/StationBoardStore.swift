@@ -157,7 +157,7 @@ final class StationBoardStore: ObservableObject {
                     stationOrder: entry.order, distance: nil, arrival: minutes(0), next: minutes(1),
                     stations: [], vehicleOrders: [], arrivalStatus: message)
             }
-            return BusRoute(id: key, directions: directions)
+            return BusRoute(id: key, directions: directions, originalName: entries.first?.name)
         }
     }
 

@@ -28,6 +28,7 @@ struct Direction: Identifiable, Hashable {
 struct BusRoute: Identifiable, Hashable {
     let id: String
     let directions: [Direction]
+    var originalName: String? = nil
     var name: String { String(id.split(separator: "|", maxSplits: 1).first ?? Substring(id)) }
 }
 
@@ -427,7 +428,7 @@ private struct HomeRouteCard: View {
         let count = max(1, route?.directions.count ?? 1)
         let rowHeight = (cardHeight - 18) / CGFloat(count)
         HStack(spacing: 10) {
-            RouteTile(routeID: routeID, width: tileWidth, height: cardHeight - 14)
+            HomeRouteTile(routeID: routeID, name: route?.originalName ?? LiveSampleStore.name(routeID), width: tileWidth, height: cardHeight - 14)
             VStack(spacing: 0) {
                 ForEach(0..<count, id: \.self) { index in
                     if index > 0 {
@@ -483,16 +484,18 @@ private struct HomeDirectionRow: View {
                         .font(.system(size: 15, weight: .bold)).foregroundStyle(orange)
                         .lineLimit(2).minimumScaleFactor(0.78)
                 }
-                Text("当前站：" + direction.station)
-                    .font(.system(size: 12)).foregroundStyle(ink)
-                    .lineLimit(1).minimumScaleFactor(0.76)
-                Text("首 \(direction.first)  末 \(direction.last)  |  \(direction.fare)")
+                HStack(spacing: 4) {
+                    Image(systemName: "mappin.circle.fill").foregroundStyle(muted)
+                    Text(direction.station).lineLimit(1).minimumScaleFactor(0.76)
+                }
+                .font(.system(size: 12)).foregroundStyle(ink)
+                Text("\(direction.first)-\(direction.last)  |  \(direction.fare)")
                     .font(.system(size: 11.5, weight: .medium)).foregroundStyle(ink)
                     .monospacedDigit().lineLimit(1).minimumScaleFactor(0.73)
             }
             .frame(width: infoWidth, alignment: .leading)
             Rectangle().fill(edge.opacity(0.8)).frame(width: 0.6, height: 46)
-            ArrivalView(arrival: direction.arrival, next: direction.next, status: direction.arrivalStatus)
+            ArrivalView(arrival: direction.arrival, next: direction.next, status: direction.arrivalStatus, homeWording: true)
                 .frame(width: arrivalWidth, alignment: .leading)
         }
         .frame(width: width, alignment: .leading)
@@ -506,6 +509,7 @@ private struct ArrivalView: View {
     let arrival: Int?
     let next: Int?
     let status: String
+    var homeWording: Bool = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -517,7 +521,7 @@ private struct ArrivalView: View {
             }
             .foregroundStyle(arrival == nil ? muted : arrivalRed)
             .lineLimit(1).minimumScaleFactor(0.65)
-            Text(arrival == nil ? status : (next.map { "下一班 \($0)分钟" } ?? "下一班 —"))
+            Text(arrival == nil ? status : (next.map { "\(homeWording ? "下趟" : "下一班") \($0)分钟" } ?? (homeWording ? "下趟 —" : "下一班 —")))
                 .font(.system(size: 11, weight: .medium)).foregroundStyle(ink)
                 .lineLimit(2).minimumScaleFactor(0.78)
         }

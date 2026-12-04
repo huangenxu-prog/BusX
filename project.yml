@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.3.2"
-    CURRENT_PROJECT_VERSION: "8"
+    MARKETING_VERSION: "0.3.3"
+    CURRENT_PROJECT_VERSION: "9"
 targets:
   BusX:
     type: application
