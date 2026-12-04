@@ -13,6 +13,20 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
         run: brew install xcodegen
+      - name: Extract and verify original homepage assets
+        if: github.ref_name == 'integration/shaoxing-data'
+        shell: bash
+        run: |
+          set -euo pipefail
+          zip=Design/BusX-Homepage-Assets.zip
+          test "$(git hash-object "$zip")" = 34d858ca0b5ab3b93cffa6c2d4c5cc1b86b364b0
+          for name in HomeHeaderScene HomeTitle HomeWater Route60 Route101 RouteD1001 Route61 Route63; do
+            unzip -p "$zip" "HomepageAssets/$name.png" > "BusX/$name.png"
+            test -s "BusX/$name.png"
+            sips -g pixelWidth -g pixelHeight "BusX/$name.png"
+          done
+          unzip -p "$zip" HomepageAssets/AppIcon-1024.png > BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          test "$(shasum -a 256 BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png | cut -d ' ' -f 1)" = 1a33a56fc027f3f26dbf65c79c91db19cb93dd51278628d577bdd7eea8e9d7f7
       - name: Prepare approved AppIcon
         run: |
           icon=BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png
@@ -30,7 +44,10 @@ jobs:
         if: github.ref_name == 'integration/shaoxing-data'
         run: |
           test -f build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
-          test -f build/Build/Products/Release-iphoneos/BusX.app/RouteArtwork.jpg
+          for name in HomeHeaderScene HomeTitle HomeWater Route60 Route101 RouteD1001 Route61 Route63; do
+            test -f "build/Build/Products/Release-iphoneos/BusX.app/$name.png"
+            cmp "BusX/$name.png" "build/Build/Products/Release-iphoneos/BusX.app/$name.png"
+          done
           /usr/libexec/PlistBuddy -c 'Print :endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
       - name: Package unsigned IPA
         run: |

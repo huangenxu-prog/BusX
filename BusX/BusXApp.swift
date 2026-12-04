@@ -132,7 +132,7 @@ struct HomeView: View {
                 .padding(.top, 2)
                 .padding(.bottom, 8)
             GeometryReader { geo in
-                let height = max(96, min(144, (geo.size.height - 48) / 5))
+                let height = max(96, min(124, (geo.size.height - 48) / 5))
                 let width = max(280, geo.size.width - 16)
                 ScrollView {
                     LazyVStack(spacing: 10) {
@@ -163,17 +163,17 @@ struct HomeView: View {
 }
 
 private enum HomeArtwork {
-    static let atlas: UIImage? = Bundle.main.url(forResource: "RouteArtwork", withExtension: "jpg")
-        .flatMap { UIImage(contentsOfFile: $0.path) }
-    static func crop(_ rect: CGRect) -> UIImage? {
-        guard let cg = atlas?.cgImage?.cropping(to: rect) else { return nil }
-        return UIImage(cgImage: cg)
+    static func load(_ name: String) -> UIImage? {
+        Bundle.main.url(forResource: name, withExtension: "png")
+            .flatMap { UIImage(contentsOfFile: $0.path) }
     }
-    static let scene = crop(CGRect(x: 0, y: 0, width: 250, height: 83))
-    static let water = crop(CGRect(x: 0, y: 67, width: 250, height: 16))
-    static let panels: [UIImage?] = (0..<5).map { index in
-        crop(CGRect(x: index * 50, y: 83, width: 50, height: 56))
-    }
+    static let scene = load("HomeHeaderScene")
+    static let title = load("HomeTitle")
+    static let water = load("HomeWater")
+    static let panels: [String: UIImage] = Dictionary(uniqueKeysWithValues:
+        ["60", "101", "D1001", "61", "63"].compactMap { id in
+            load("Route" + id).map { (id, $0) }
+        })
 }
 
 private struct HomeCanvas: View {
@@ -189,20 +189,20 @@ private struct HomeCanvas: View {
                     Image(uiImage: scene)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: geo.size.width * 0.68, height: 112)
+                        .frame(width: geo.size.width * 0.57, height: geo.size.width * 0.17)
                         .clipped()
                         .mask(LinearGradient(stops: [
                             .init(color: .clear, location: 0),
-                            .init(color: .black, location: 0.36),
+                            .init(color: .black, location: 0.14),
                             .init(color: .black, location: 1)
                         ], startPoint: .leading, endPoint: .trailing))
-                        .padding(.top, 24)
+                        .padding(.top, 38)
                 }
                 if let water = HomeArtwork.water {
                     VStack {
                         Spacer(minLength: 0)
                         Image(uiImage: water).resizable()
-                            .frame(width: geo.size.width, height: 102)
+                            .frame(width: geo.size.width, height: 48)
                             .opacity(0.7)
                             .mask(LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom))
                     }
@@ -216,26 +216,20 @@ private struct HomeCanvas: View {
 
 private struct HomeHeader: View {
     let dataStatus: String
-    private var titleFont: Font {
-        if UIFont(name: "STKaiti", size: 31) != nil {
-            return .custom("STKaiti", size: 31)
-        }
-        return .system(size: 30, weight: .bold, design: .serif)
-    }
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 5) {
-                Text("我爱绍兴").font(titleFont).fontWeight(.bold).foregroundStyle(.black)
-                VStack(spacing: 0) {
-                    Text("绍")
-                    Text("兴")
+            HStack {
+                if let title = HomeArtwork.title {
+                    Image(uiImage: title)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 130, alignment: .leading)
+                        .accessibilityLabel("我爱绍兴")
+                } else {
+                    Text("我爱绍兴")
+                        .font(.system(size: 30, weight: .bold, design: .serif))
+                        .foregroundStyle(.black)
                 }
-                .font(.system(size: 8, weight: .medium, design: .serif))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 3)
-                .padding(.vertical, 3)
-                .background(Color(red: 0.67, green: 0.16, blue: 0.16), in: RoundedRectangle(cornerRadius: 3))
-                .accessibilityHidden(true)
                 Spacer()
             }
             HStack(spacing: 8) {
@@ -263,64 +257,30 @@ private struct HomeHeader: View {
     }
 }
 
-private struct RoutePalette {
-    let start: Color
-    let end: Color
-    let index: Int
-
-    static func forRoute(_ id: String) -> Self {
-        switch id {
-        case "60": return .init(start: Color(red: 0.74, green: 0.23, blue: 0.21), end: Color(red: 0.83, green: 0.38, blue: 0.30), index: 0)
-        case "101": return .init(start: Color(red: 0.18, green: 0.39, blue: 0.66), end: Color(red: 0.30, green: 0.56, blue: 0.76), index: 1)
-        case "D1001": return .init(start: Color(red: 0.43, green: 0.24, blue: 0.65), end: Color(red: 0.60, green: 0.40, blue: 0.79), index: 2)
-        case "61": return .init(start: Color(red: 0.31, green: 0.48, blue: 0.28), end: Color(red: 0.52, green: 0.65, blue: 0.40), index: 3)
-        default: return .init(start: Color(red: 0.13, green: 0.44, blue: 0.51), end: Color(red: 0.28, green: 0.59, blue: 0.65), index: 4)
-        }
-    }
-}
-
 private struct RouteTile: View {
     let routeID: String
     let width: CGFloat
     let height: CGFloat
 
     var body: some View {
-        let palette = RoutePalette.forRoute(routeID)
-        ZStack(alignment: .bottom) {
-            LinearGradient(colors: [palette.start, palette.end], startPoint: .topLeading, endPoint: .bottomTrailing)
-            if let art = HomeArtwork.panels[palette.index] {
-                Image(uiImage: art).resizable().scaledToFill()
-                    .frame(width: width, height: height * 0.35)
-                    .clipped()
-                    .mask(LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .white, location: 0.42),
-                        .init(color: .white, location: 1)
-                    ], startPoint: .top, endPoint: .bottom))
-            }
-            VStack(spacing: 3) {
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text(routeID)
-                        .font(.system(size: routeID == "D1001" ? 22 : 29, weight: .semibold, design: .default))
-                        .tracking(-1.0)
-                        .monospacedDigit()
-                    if routeID != "D1001" {
-                        Text("路").font(.system(size: 14, weight: .semibold))
+        Group {
+            if let art = HomeArtwork.panels[routeID] {
+                Image(uiImage: art)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: width, height: height)
+            } else {
+                // Explicit failure state; the build verifies every original resource.
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(Color.gray.opacity(0.25))
+                    .overlay {
+                        Text(routeID).font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(ink)
                     }
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                Image(systemName: "bus.fill")
-                    .font(.system(size: 19, weight: .regular))
-                    .padding(.top, 1)
-                Spacer(minLength: 0)
             }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 3)
-            .padding(.top, 6)
         }
         .frame(width: width, height: height)
-        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
         .accessibilityLabel(routeID + "路")
     }
 }
@@ -514,40 +474,6 @@ private struct BusTabBar: View {
         }
         .padding(5)
     }
-}
-
-struct InkWashBackdrop: View {
-    var body: some View {
-        GeometryReader { geo in
-            ZStack {
-                paper
-                VStack(spacing: 0) {
-                    if let top = Self.topImage {
-                        Image(uiImage: top).resizable().scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.width * 0.13)
-                            .clipped()
-                            .opacity(0.65)
-                            .padding(.top, 56)
-                    }
-                    Spacer(minLength: 0)
-                    if let bottom = Self.bottomImage {
-                        Image(uiImage: bottom).resizable().scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.width * 0.43)
-                            .clipped()
-                            .opacity(0.58)
-                            .padding(.bottom, 46)
-                    }
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-    // Background-only crops from the approved concept, embedded to avoid network dependency.
-    private static let topImage = Data(base64Encoded: topArt).flatMap { UIImage(data: $0) }
-    private static let bottomImage = Data(base64Encoded: bottomArt).flatMap { UIImage(data: $0) }
-    private static let topArt = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABgREhUSDxgVFBUbGhgdJDwnJCEhJEo1OCw8WE1cW1ZNVVNhbYt2YWeDaFNVeaV6g4+UnJ2cXnSrt6mXtYuZnJX/2wBDARobGyQgJEcnJ0eVZFVklZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZWVlZX/wAARCAAdASwDASIAAhEBAxEB/8QAGAABAQEBAQAAAAAAAAAAAAAAAAECAwb/xAAgEAEBAQADAAEFAQAAAAAAAAAAARECEiFBMTJRYXGB/8QAFQEBAQAAAAAAAAAAAAAAAAAAAAH/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwD1OjBoNiaaCggKIoAgCpahgGrqGgqW4iWAzeVv08Z7cp8t4dVGZysLLyn3NdU6/wBBmcOW72dpyYskTZPkHU1z352p2l8tQdtHHZ9Na255QdCTGO1anLQVWOx2oNDGroNKzOS6CcuHDly48uXGXlx+22expDQURQZwxQEwUBk9UwGfV2rhgJtUAMMUBMMUBMMUBnquRQGesMaAYz9M9eUvmX+x1Ac5PzIZ75I6AMeSbZ6myfEbyGQHKcbutyWN4Az7+D/GgExMi4AmDRgMi4YAGLgP/9k="
-    private static let bottomArt = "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"
 }
 
 struct NearbyPage: View {
