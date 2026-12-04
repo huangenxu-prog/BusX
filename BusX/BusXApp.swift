@@ -802,7 +802,7 @@ private struct StopPage: View {
     let physicalID: String
     let namesakeID: String?
     @State private var detail: TransitAPI.StopDetail?
-    @State private var error = false
+    @State private var loadFailed = false
     @State private var retry = 0
 
     var body: some View {
@@ -812,9 +812,9 @@ private struct StopPage: View {
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .task(id: retry) {
-            error = false
+            loadFailed = false
             do { detail = try await live.platforms(physicalID: physicalID, namesakeID: namesakeID) }
-            catch { if !Task.isCancelled { error = true } }
+            catch { if !Task.isCancelled { self.loadFailed = true } }
         }
     }
 
@@ -828,7 +828,7 @@ private struct StopPage: View {
                     ContentUnavailableView("暂无站点数据", systemImage: "bus")
                 }
             }.padding(12)
-        } else if error {
+        } else if loadFailed {
             Button("查询失败，重新加载") { retry += 1 }.padding()
         } else {
             ProgressView("正在加载站台").padding()
