@@ -105,6 +105,7 @@ private enum Destination: Hashable {
 struct RootView: View {
     @AppStorage("pingshuiSampleFollowedRoutes") private var stored = "60,61,63,101,D1001"
     @StateObject private var live = LiveSampleStore()
+    @StateObject private var board = StationBoardStore()
     @StateObject private var location = LocationService()
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
@@ -137,8 +138,7 @@ struct RootView: View {
         VStack(spacing: 0) {
         ZStack {
             NavigationStack(path: $homePath) {
-                HomeView(routes: live.routes, followed: followed, dataStatus: live.status,
-                         stationTitle: live.stationTitle)
+                HomeView(board: board, location: location)
                     .navigationDestination(for: Destination.self, destination: destination)
             }
             .opacity(selectedTab == 0 ? 1 : 0)
@@ -181,28 +181,32 @@ struct RootView: View {
                 }
             }
         }
-        .task(id: "\(scenePhase)-\(location.revision)-\(stored)-\(live.catalogRevision)") {
+        .onChange(of: location.revision) { _, _ in
+            board.resetForLocation()
+            live.updateLocation(location.fix)
+        }
+        .task(id: "\(scenePhase)-\(location.revision)-\(board.revision)") {
             if scenePhase == .active {
-                await live.run(location: location.fix, followed: followed)
+                live.updateLocation(location.fix)
+                await board.run(location: location.fix, live: live)
             }
         }
     }
 }
 
 private struct HomeView: View {
-    let routes: [BusRoute]
-    let followed: Set<String>
-    let dataStatus: String
-    let stationTitle: String
-
-    private var keys: [String] {
-        let defaults = LiveSampleStore.sampleRoutes
-        return defaults.filter { followed.contains($0) } + followed.subtracting(defaults).sorted()
-    }
+    @ObservedObject var board: StationBoardStore
+    @ObservedObject var location: LocationService
+    @State private var choosingStation = false
 
     var body: some View {
         VStack(spacing: 0) {
-            HomeHeader(dataStatus: dataStatus, stationTitle: stationTitle)
+            Button { choosingStation = true } label: {
+                HStack(alignment: .bottom, spacing: 4) {
+                    HomeHeader(dataStatus: board.status, stationTitle: board.stationTitle)
+                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(muted)
+                }
+            }.buttonStyle(.plain)
                 .padding(.horizontal, 20)
                 .padding(.top, 2)
                 .padding(.bottom, 8)
@@ -211,13 +215,15 @@ private struct HomeView: View {
                 let width = geo.size.width - 16
                 ScrollView {
                     LazyVStack(spacing: 10) {
-                        if followed.isEmpty {
-                            ContentUnavailableView("暂无关注线路", systemImage: "bus",
-                                description: Text("在查询页面添加常用公交。"))
+                        if board.routes.isEmpty {
+                            ContentUnavailableView(board.status, systemImage: "bus",
+                                description: Text("定位后显示本站全部公交，不受关注限制。"))
+                            Button("重新定位并刷新") { location.locate(); board.select(nil) }
+                                .buttonStyle(.bordered)
                         } else {
-                            ForEach(keys, id: \.self) { id in
-                                HomeRouteCard(routeID: id, route: routes.first(where: { $0.id == id }),
-                                              dataStatus: dataStatus, cardWidth: width, cardHeight: height)
+                            ForEach(board.routes) { route in
+                                HomeRouteCard(routeID: route.id, route: route,
+                                              dataStatus: board.status, cardWidth: width, cardHeight: height)
                             }
                         }
                     }
@@ -226,10 +232,39 @@ private struct HomeView: View {
                     .padding(.bottom, 5)
                 }
                 .scrollIndicators(.hidden)
+                .refreshable { board.select(board.selectedID) }
             }
         }
         .background { HomeCanvas().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(isPresented: $choosingStation) {
+            NavigationStack {
+                List {
+                    Button("自动选择最近站台") { board.select(nil); choosingStation = false }
+                    ForEach(board.nearby) { stop in
+                        Button {
+                            board.select(stop.id); choosingStation = false
+                        } label: {
+                            HStack {
+                                Text(stop.sn).foregroundStyle(ink)
+                                Spacer()
+                                if let distance = stop.distance, distance.isFinite {
+                                    Text("约 \(Int(distance)) 米").font(.caption).foregroundStyle(muted)
+                                }
+                                if board.selectedID == stop.id { Image(systemName: "checkmark").foregroundStyle(orange) }
+                            }
+                        }
+                    }
+                }
+                .navigationTitle("选择当前站台")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("关闭") { choosingStation = false }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -336,7 +371,7 @@ private struct RouteTile: View {
     let height: CGFloat
     private var name: String { LiveSampleStore.name(routeID) }
     private var artwork: UIImage? {
-        guard let image = HomeArtwork.panels[routeID]?.cgImage else { return nil }
+        guard let image = HomeArtwork.panels[name]?.cgImage else { return nil }
         let y = Int(Double(image.height) * 0.67)
         guard let crop = image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: image.height - y)) else { return nil }
         return UIImage(cgImage: crop)
@@ -389,7 +424,7 @@ private struct HomeRouteCard: View {
     var body: some View {
         let tileWidth = max(72, cardWidth * 0.263)
         let contentWidth = cardWidth - tileWidth - 24
-        let count = max(2, route?.directions.count ?? 2)
+        let count = max(1, route?.directions.count ?? 1)
         let rowHeight = (cardHeight - 18) / CGFloat(count)
         HStack(spacing: 10) {
             RouteTile(routeID: routeID, width: tileWidth, height: cardHeight - 14)
@@ -414,7 +449,7 @@ private struct HomeRouteCard: View {
         if let route, route.directions.indices.contains(index) {
             let direction = route.directions[index]
             NavigationLink(value: Destination.route(lineID: direction.id, label: route.name,
-                                                     stationID: nil, order: nil)) {
+                                                     stationID: direction.stationID, order: direction.stationOrder)) {
                 HomeDirectionRow(routeName: route.name, direction: direction, index: index, width: width)
             }.buttonStyle(.plain)
         } else {

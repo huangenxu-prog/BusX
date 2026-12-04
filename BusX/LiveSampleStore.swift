@@ -267,6 +267,11 @@ final class LiveSampleStore: ObservableObject {
             (keys.allSatisfy { catalog[$0] != nil } && errors.intersection(Set(pairs.map { $0.lineID })).isEmpty ? "实时公交" : "部分数据暂不可用")
     }
 
+    func updateLocation(_ location: CLLocation?) {
+        fix = location
+        publish(now: Date())
+    }
+
     func run(location: CLLocation?, followed: Set<String>) async {
         let token = UUID()
         generation = token

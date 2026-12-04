@@ -131,6 +131,10 @@ struct TransitAPI {
         let targetOrder: Int?
         let targetStationId: String?
         let preArrivalTime: String?
+        let startSn: String?
+        let firstTime: String?
+        let lastTime: String?
+        let price: String?
     }
     struct SearchStop: Codable, Hashable, Identifiable {
         let sId: String
@@ -146,6 +150,8 @@ struct TransitAPI {
     struct StopPlatform: Decodable, Identifiable {
         let sId: String
         let sn: String
+        let lat: Double?
+        let lng: Double?
         let lines: [NearbyLine]?
         var id: String { sId }
     }

@@ -51,6 +51,25 @@ struct LocationSmoke {
         let line = try decoder.decode(TransitAPI.Detail.self, from: Data(detail.utf8))
         precondition(line.line?.price == "1元")
         precondition(line.buses?.first?.order == 3)
+        let boardJSON = """
+        {"stations":[
+          {"sId":"a","sn":"东侧站","lat":30.0,"lng":120.0,"lines":[
+            {"lineId":"r1","name":"60","direction":0,"startSn":"甲","endSn":"乙","targetOrder":3,"targetStationId":"a","price":"2元"},
+            {"lineId":"new","name":"99","direction":0,"endSn":"终点","targetOrder":4}]},
+          {"sId":"c","sn":"西侧站","lat":30.00015,"lng":120.0001,"lines":[
+            {"lineId":"r2","name":"60","direction":1,"startSn":"乙","endSn":"甲","targetOrder":17,"targetStationId":"c"}]}
+        ]}
+        """
+        let stationBoard = try decoder.decode(TransitAPI.StopDetail.self, from: Data(boardJSON.utf8))
+        let rows = StationBoardEntry.entries(stationBoard, selectedID: "a")
+        precondition(rows.count == 3)
+        precondition(rows.contains { $0.name == "99" })
+        precondition(rows.first { $0.lineID == "r2" }?.target?.sId == "c")
+        precondition(rows.first { $0.lineID == "r2" }?.station == "西侧站")
+        let grouped = Dictionary(grouping: rows) { StationBoardEntry.groupKey($0, directory: []) }
+        precondition(grouped.count == 2)
+        precondition(grouped.values.contains { $0.count == 2 })
+        print("PASS: station board includes unfollowed lines and groups only returned directions")
         print("PASS: opposite directions with different stop names/IDs, far location rejection, inaccurate fix rejection, line and stop decoding, fare, bus order (synthetic fixtures)")
     }
 }

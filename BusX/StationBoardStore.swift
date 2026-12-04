@@ -1,0 +1,250 @@
+import Foundation
+import SwiftUI
+import CoreLocation
+
+// A station board is derived only from platform membership returned by the
+// stop-detail endpoint. The directory is used for grouping, never membership.
+struct StationBoardEntry: Codable, Hashable {
+    let lineID: String
+    let name: String
+    let direction: Int?
+    let start: String?
+    let destination: String
+    let first: String
+    let last: String
+    let fare: String
+    let station: String
+    let stationID: String?
+    let order: Int?
+    let lat: Double?
+    let lng: Double?
+    var target: TransitAPI.Station? {
+        guard let stationID, !stationID.isEmpty, let order, order > 0 else { return nil }
+        return .init(order: order, sId: stationID, sn: station, wgsLat: lat, wgsLng: lng,
+                     physicalStId: nil, namesakeStId: nil)
+    }
+
+    static func entries(_ detail: TransitAPI.StopDetail, selectedID: String) -> [Self] {
+        var unique: [String: Self] = [:]
+        // Prefer the selected physical platform if a direction appears twice.
+        let platforms = detail.stations.sorted { a, b in
+            (a.sId == selectedID ? 0 : 1) < (b.sId == selectedID ? 0 : 1)
+        }
+        for platform in platforms {
+            for line in platform.lines ?? [] {
+                guard !line.lineId.isEmpty, !line.name.isEmpty else { continue }
+                let targetID = line.targetStationId.flatMap { $0.isEmpty ? nil : $0 }
+                    ?? (platform.sId.isEmpty ? nil : platform.sId)
+                let entry = Self(lineID: line.lineId, name: line.name, direction: line.direction,
+                    start: line.startSn, destination: line.endSn ?? "终点待确认",
+                    first: line.firstTime ?? "—", last: line.lastTime ?? "—", fare: line.price ?? "—",
+                    station: platform.sn, stationID: targetID, order: line.targetOrder,
+                    lat: platform.lat, lng: platform.lng)
+                if unique[line.lineId] == nil || (unique[line.lineId]?.target == nil && entry.target != nil) {
+                    unique[line.lineId] = entry
+                }
+            }
+        }
+        return unique.values.sorted { $0.lineID < $1.lineID }
+    }
+
+    static func groupKey(_ entry: Self, directory: [TransitAPI.SearchLine]) -> String {
+        let label = entry.name.hasSuffix("路") ? String(entry.name.dropLast()) : entry.name
+        if let line = directory.first(where: { line in
+            line.lineId == entry.lineID || (line.directions ?? []).contains { $0.lineId == entry.lineID }
+        }) {
+            return label + "|" + line.lineId
+        }
+        // Only pair reverse endpoints if the directory lacks a canonical group.
+        if let start = entry.start, !start.isEmpty, !entry.destination.isEmpty,
+           entry.destination != "终点待确认", start != entry.destination {
+            return label + "|" + [start, entry.destination].sorted().joined(separator: "↔")
+        }
+        return label + "|" + entry.lineID
+    }
+}
+
+@MainActor
+final class StationBoardStore: ObservableObject {
+    private struct Cached: Codable {
+        let physicalID: String
+        let selectedID: String
+        let name: String
+        let rows: [StationBoardEntry]
+        let timestamp: Date
+    }
+    private struct Snapshot {
+        let time: Date
+        let buses: [TransitAPI.Vehicle]
+    }
+    @Published private(set) var routes: [BusRoute] = []
+    @Published private(set) var stationTitle = "正在定位"
+    @Published private(set) var status = "定位后查询本站公交"
+    @Published private(set) var nearby: [TransitAPI.NearbyStop] = []
+    @Published private(set) var selectedID: String?
+    @Published private(set) var revision = 0
+    private var manualID: String?
+    private var rows: [StationBoardEntry] = []
+    private var snapshots: [String: Snapshot] = [:]
+    private var failures = Set<String>()
+    private var token = UUID()
+    private var directory: [TransitAPI.SearchLine] = []
+    private var groups: [String: [StationBoardEntry]] = [:]
+
+    private var cacheURL: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("busx-current-station-v1.json")
+    }
+
+    func select(_ id: String?) {
+        manualID = id
+        revision += 1
+    }
+
+    func resetForLocation() {
+        manualID = nil
+    }
+
+    private func readCache(for candidate: TransitAPI.NearbyStop) -> Cached? {
+        guard let url = cacheURL, let data = try? Data(contentsOf: url), data.count < 2_000_000,
+              let cached = try? JSONDecoder().decode(Cached.self, from: data),
+              cached.physicalID == candidate.physicalStId, cached.selectedID == candidate.id,
+              Date().timeIntervalSince(cached.timestamp) < 86400 else { return nil }
+        return cached
+    }
+
+    private func saveCache(_ candidate: TransitAPI.NearbyStop) {
+        guard let physical = candidate.physicalStId, let url = cacheURL,
+              let data = try? JSONEncoder().encode(Cached(physicalID: physical, selectedID: candidate.id,
+                   name: candidate.sn, rows: rows, timestamp: Date())) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func setRows(_ values: [StationBoardEntry]) {
+        rows = values
+        groups = Dictionary(grouping: values) { StationBoardEntry.groupKey($0, directory: directory) }
+    }
+
+    private func publish(_ now: Date) {
+        routes = groups.keys.sorted {
+            $0.localizedStandardCompare($1) == .orderedAscending
+        }.map { key in
+            let entries = (groups[key] ?? []).sorted {
+                if ($0.direction ?? 0) != ($1.direction ?? 0) { return ($0.direction ?? 0) < ($1.direction ?? 0) }
+                return $0.lineID < $1.lineID
+            }
+            let directions = entries.map { entry -> Direction in
+                let snapshot = snapshots[entry.lineID]
+                let fresh = snapshot.map { now.timeIntervalSince($0.time) <= 60 } ?? false
+                let buses = fresh ? snapshot?.buses ?? [] : []
+                let estimates = buses.compactMap { bus -> Int? in
+                    guard let eta = bus.eta, let snapshot else { return nil }
+                    if let timestamp = eta.arrivalTime, timestamp >= 0 {
+                        return eta.secondsRemaining(at: now)
+                    }
+                    guard let seconds = eta.travelTime, (0...86400).contains(seconds) else { return nil }
+                    let remaining = Double(seconds) - max(0, now.timeIntervalSince(snapshot.time))
+                    return remaining >= 0 ? Int(ceil(remaining)) : nil
+                }.sorted()
+                func minutes(_ index: Int) -> Int? {
+                    estimates.indices.contains(index) ? Int(ceil(Double(estimates[index]) / 60)) : nil
+                }
+                let message = entry.target == nil ? "缺少站台编号" :
+                    failures.contains(entry.lineID) ? "更新失败" :
+                    !fresh ? "等待实时数据" : estimates.isEmpty ? "暂无到站预测" : "预计到站"
+                return Direction(id: entry.lineID, destination: entry.destination, first: entry.first,
+                    last: entry.last, fare: entry.fare, station: entry.station, stationID: entry.stationID,
+                    stationOrder: entry.order, distance: nil, arrival: minutes(0), next: minutes(1),
+                    stations: [], vehicleOrders: [], arrivalStatus: message)
+            }
+            return BusRoute(id: key, directions: directions)
+        }
+    }
+
+    private func refresh(_ api: TransitAPI, id: UUID) async {
+        let pairs: [(lineID: String, stop: TransitAPI.Station)] = rows.compactMap { row in
+            guard let stop = row.target else { return nil }
+            return (lineID: row.lineID, stop: stop)
+        }
+        for start in stride(from: 0, to: pairs.count, by: 5) {
+            guard !Task.isCancelled, token == id else { return }
+            let batch = Array(pairs[start..<min(start + 5, pairs.count)])
+            do {
+                let result = try await api.refresh(pairs: batch)
+                try Task.checkCancellation()
+                guard token == id else { return }
+                for pair in batch {
+                    if let line = result.lines.first(where: { $0.line.lineId == pair.lineID }) {
+                        snapshots[pair.lineID] = Snapshot(time: Date(), buses: line.buses ?? [])
+                        failures.remove(pair.lineID)
+                    } else {
+                        snapshots.removeValue(forKey: pair.lineID); failures.insert(pair.lineID)
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled, token == id else { return }
+                for pair in batch { snapshots.removeValue(forKey: pair.lineID); failures.insert(pair.lineID) }
+            }
+            publish(Date())
+            if start + 5 < pairs.count { try? await Task.sleep(nanoseconds: 300_000_000) }
+        }
+    }
+
+    func run(location: CLLocation?, live: LiveSampleStore) async {
+        let id = UUID()
+        token = id
+        setRows([]); snapshots = [:]; failures = []; routes = []
+        guard let location, location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 1500 else {
+            nearby = []; selectedID = nil; stationTitle = "等待有效定位"
+            status = "请开启定位或重新定位"; return
+        }
+        guard let api = try? live.api() else {
+            status = "公交服务未配置"; return
+        }
+        stationTitle = "正在查找附近站台"; status = "正在加载本站公交"
+        do {
+            // Approximate coordinates are sent to the configured transit service.
+            let lat = (location.coordinate.latitude * 10000).rounded() / 10000
+            let lng = (location.coordinate.longitude * 10000).rounded() / 10000
+            let response = try await api.nearby(latitude: lat, longitude: lng, limit: 10)
+            try Task.checkCancellation()
+            guard token == id else { return }
+            let candidates = response.stops.filter {
+                $0.isSubway != true && !($0.physicalStId ?? "").isEmpty &&
+                ($0.distance.map { $0 >= 0 && $0 <= 1500 } ?? true)
+            }.sorted { ($0.distance ?? .greatestFiniteMagnitude) < ($1.distance ?? .greatestFiniteMagnitude) }
+            nearby = candidates
+            guard let selected = candidates.first(where: { $0.id == manualID }) ?? candidates.first,
+                  let physical = selected.physicalStId else {
+                stationTitle = "附近无公交站"; status = "未找到可查询站台"; selectedID = nil; return
+            }
+            selectedID = selected.id
+            stationTitle = selected.sn
+            directory = live.directory
+            if let cached = readCache(for: selected) {
+                setRows(cached.rows); publish(Date()); status = "本站缓存 · 正在核实"
+            }
+            let detail = try await api.stopDetail(physicalID: physical, namesakeID: selected.namesakeStId)
+            try Task.checkCancellation()
+            guard token == id else { return }
+            let actual = StationBoardEntry.entries(detail, selectedID: selected.sId)
+            setRows(actual); publish(Date()); saveCache(selected)
+            if actual.isEmpty { status = "本站暂无公交线路"; return }
+            while !Task.isCancelled && token == id {
+                await refresh(api, id: id)
+                guard token == id, !Task.isCancelled else { return }
+                status = failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" : "本站 \(routes.count) 条线路 · 部分更新失败"
+                for _ in 0..<4 {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                    guard token == id else { return }
+                    publish(Date())
+                }
+            }
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled && token == id {
+                status = rows.isEmpty ? "本站查询失败，请重试" : "本站缓存 · 更新失败"
+            }
+        }
+    }
+}
