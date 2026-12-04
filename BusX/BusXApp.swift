@@ -1034,7 +1034,7 @@ private struct DetailPage: View {
                         RouteTile(routeID: route.id, width: 90, height: 99)
                         VStack(alignment: .leading, spacing: 7) {
                             Text("往 " + d.displayDestination(routeName: route.name)).font(.headline).foregroundStyle(orange)
-                            Text("当前站：" + (stop?.sn ?? "未匹配，请选择站点")).font(.subheadline)
+                            Text("乘车站：" + (stop?.sn ?? "未匹配，请选择站点")).font(.subheadline)
                             Text("首 \(d.first)  末 \(d.last)  |  \(d.fare)").font(.caption).foregroundStyle(ink)
                             Text("首末班为始发时刻").font(.caption2).foregroundStyle(muted)
                         }
@@ -1082,7 +1082,6 @@ private struct DetailPage: View {
                                             if positions.contains(station.order) {
                                                 Image(systemName: "bus.fill").foregroundStyle(arrivalRed)
                                             }
-                                            if selected { Text("当前站").font(.caption).foregroundStyle(orange) }
                                         }
                                         .padding(.horizontal, 9)
                                         .background(selected ? orange.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
@@ -1091,8 +1090,7 @@ private struct DetailPage: View {
                                     .buttonStyle(.plain)
                                     .id(station.id)
                                     .contextMenu {
-                                        Button("设为首页乘车站") { live.chooseStation(lineID: d.id, station: station); manual[d.id] = station.id; nonce += 1 }
-                                        Button("恢复定位匹配") { live.chooseStation(lineID: d.id, station: nil); manual[d.id] = nil; nonce += 1 }
+                                        Button("恢复默认乘车站") { manual[d.id] = nil; nonce += 1 }
                                     }
                                 }
                             }.padding(.horizontal, 8)
