@@ -66,8 +66,12 @@ struct TransitAPI {
         let stations: [Station]?
         let depDesc: String?
         let preArrivalTime: String?
+        let reverseDirection: ReverseDirection?
         let empty: Bool?
     }
+    struct ReverseDirection: Decodable { let lineId: String }
+    struct RefreshResponse: Decodable { let lines: [RefreshedLine] }
+    struct RefreshedLine: Decodable { let line: Line; let buses: [Vehicle]? }
     struct ETA: Decodable {
         let travelTime: Int?
         let arrivalTime: Int64?
@@ -166,6 +170,16 @@ struct TransitAPI {
             throw Failure.mismatchedLine
         }
         return result
+    }
+
+    func refresh(pairs: [(lineID: String, stop: Station)]) async throws -> RefreshResponse {
+        guard !pairs.isEmpty, pairs.count <= 10, pairs.allSatisfy({ pair in
+            !pair.lineID.isEmpty && !pair.stop.sId.isEmpty && pair.stop.order > 0 &&
+            !pair.lineID.contains(",") && !pair.lineID.contains(";") &&
+            !pair.stop.sId.contains(",") && !pair.stop.sId.contains(";")
+        }) else { throw Failure.invalidStop }
+        let tuples = pairs.map { "\($0.lineID),\($0.stop.sId),,\($0.stop.order)" }.joined(separator: ";")
+        return try await get("v1/lines/refresh", ["line_stn": tuples])
     }
 
     // Caller must obtain location permission and disclose the endpoint before
