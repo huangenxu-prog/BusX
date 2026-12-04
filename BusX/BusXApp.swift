@@ -804,33 +804,10 @@ private struct StopPage: View {
     @State private var detail: TransitAPI.StopDetail?
     @State private var error = false
     @State private var retry = 0
+
     var body: some View {
         ScrollView {
-            if let detail {
-                VStack(spacing: 12) {
-                    ForEach(Array(detail.stations.enumerated()), id: \.offset) { _, platform in
-                        Surface {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Label(platform.sn, systemImage: "mappin.circle").font(.headline)
-                                ForEach(Array((platform.lines ?? []).enumerated()), id: \.offset) { _, line in
-                                    NavigationLink(value: Destination.route(lineID: line.lineId, label: line.name,
-                                                                           stationID: line.targetStationId ?? platform.sId, order: line.targetOrder)) {
-                                        HStack {
-                                            Text(line.name).font(.headline).foregroundStyle(ink)
-                                            Text("往 " + (line.endSn ?? "—")).foregroundStyle(orange)
-                                            Spacer()
-                                            Image(systemName: "chevron.right").foregroundStyle(muted)
-                                        }.padding(.vertical, 6)
-                                    }.buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                    if detail.stations.isEmpty { ContentUnavailableView("暂无站点数据", systemImage: "bus") }
-                }.padding(12)
-            } else if error {
-                Button("查询失败，重新加载") { retry += 1 }.padding()
-            } else { ProgressView("正在加载站台").padding() }
+            pageContent
         }
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
@@ -839,6 +816,66 @@ private struct StopPage: View {
             do { detail = try await live.platforms(physicalID: physicalID, namesakeID: namesakeID) }
             catch { if !Task.isCancelled { error = true } }
         }
+    }
+
+    @ViewBuilder private var pageContent: some View {
+        if let detail {
+            VStack(spacing: 12) {
+                ForEach(detail.stations.indices, id: \.self) { index in
+                    StopPlatformCard(platform: detail.stations[index])
+                }
+                if detail.stations.isEmpty {
+                    ContentUnavailableView("暂无站点数据", systemImage: "bus")
+                }
+            }.padding(12)
+        } else if error {
+            Button("查询失败，重新加载") { retry += 1 }.padding()
+        } else {
+            ProgressView("正在加载站台").padding()
+        }
+    }
+}
+
+private struct StopPlatformCard: View {
+    let platform: TransitAPI.StopPlatform
+    private var lines: [TransitAPI.NearbyLine] { platform.lines ?? [] }
+
+    var body: some View {
+        Surface {
+            VStack(alignment: .leading, spacing: 10) {
+                Label(platform.sn, systemImage: "mappin.circle").font(.headline)
+                ForEach(lines.indices, id: \.self) { index in
+                    StopLineLink(line: lines[index], platformID: platform.sId)
+                }
+            }
+        }
+    }
+}
+
+private struct StopLineLink: View {
+    let line: TransitAPI.NearbyLine
+    let platformID: String
+
+    private var target: Destination {
+        let stationID: String = line.targetStationId ?? platformID
+        return .route(lineID: line.lineId, label: line.name,
+                      stationID: stationID, order: line.targetOrder)
+    }
+
+    private var destinationText: String {
+        let name: String = line.endSn ?? "—"
+        return "往 \(name)"
+    }
+
+    var body: some View {
+        NavigationLink(value: target) {
+            HStack {
+                Text(verbatim: line.name).font(.headline).foregroundColor(ink)
+                Text(verbatim: destinationText).foregroundColor(orange)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundColor(muted)
+            }.padding(.vertical, 6)
+        }.buttonStyle(.plain)
     }
 }
 
