@@ -19,7 +19,70 @@ final class LiveSampleStore: ObservableObject {
     @Published private(set) var routes: [BusRoute] = []
     @Published private(set) var status = "正在连接"
     @Published private(set) var stationTitle = "平水开发区站（样例）"
+    @Published private(set) var directory: [TransitAPI.SearchLine] = []
+    @Published private(set) var catalogRevision = 0
+    private var cache: TransitStaticCache
     private var catalog: [String: [TransitAPI.Detail]] = [:]
+    private var warmFailures: [String: Date] = [:]
+    private var activeKeys: Set<String> = []
+
+    init() {
+        let loaded = TransitStaticCache.load()
+        cache = loaded
+        directory = loaded.directory
+        catalog = loaded.routes.mapValues { $0.map { $0.detail } }
+        overrides = UserDefaults.standard.dictionary(forKey: "busx-station-overrides-v1") as? [String: String] ?? [:]
+        publish(now: Date())
+    }
+
+    private func record(_ pair: [TransitAPI.Detail], key: String) {
+        let rows = pair.compactMap(TransitStaticCache.Route.init)
+        guard !rows.isEmpty else { return }
+        catalog[key] = rows.map { $0.detail }
+        cache.routes[key] = rows
+        cache.updated[key] = Date().timeIntervalSince1970
+        cache.save()
+        publish(now: Date())
+        catalogRevision += 1
+    }
+
+    func warm(followed: Set<String>) async {
+        guard let api = try? api() else { return }
+        let now = Date()
+        let keys = Self.sampleRoutes.filter { followed.contains($0) } + followed.subtracting(Self.sampleRoutes).sorted()
+        for key in keys {
+            if Task.isCancelled { return }
+            let age = now.timeIntervalSince1970 - (cache.updated[key] ?? 0)
+            if catalog[key] != nil && age < 86400 { continue }
+            if let failure = warmFailures[key], now.timeIntervalSince(failure) < 180 { continue }
+            guard let id = Self.seeds[key] ?? key.split(separator: "|", maxSplits: 1).last.map(String.init) else { continue }
+            do {
+                let pair = try await details(for: id, using: api)
+                try Task.checkCancellation()
+                record(pair, key: key)
+                warmFailures.removeValue(forKey: key)
+            } catch {
+                if Task.isCancelled { return }
+                warmFailures[key] = Date()
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+    }
+
+    func localLookup(_ keyword: String) -> TransitAPI.SearchResponse {
+        let term = Self.normalized(keyword).lowercased()
+        let lines = directory.filter { line in
+            line.name.lowercased().contains(term) ||
+            (line.directions ?? []).contains { ($0.startSn + $0.endSn).lowercased().contains(term) }
+        }
+        return TransitAPI.SearchResponse(lines: lines, stations: nil)
+    }
+
+    private func rememberDirectory(_ lines: [TransitAPI.SearchLine]) {
+        cache.mergeDirectory(lines)
+        directory = cache.directory
+        cache.save()
+    }
     private var snapshots: [String: Snapshot] = [:]
     private var errors = Set<String>()
     private var fix: CLLocation?
@@ -62,8 +125,7 @@ final class LiveSampleStore: ObservableObject {
         guard let first = ids.first else { throw TransitAPI.Failure.emptyLine }
         let key = Self.seeds.first(where: { ids.contains($0.value) })?.key ??
             Self.normalized(label) + "|" + first
-        catalog[key] = pair
-        publish(now: Date())
+        record(pair, key: key)
         return key
     }
 
@@ -113,6 +175,7 @@ final class LiveSampleStore: ObservableObject {
 
     func chooseStation(lineID: String, station: TransitAPI.Station?) {
         overrides[lineID] = station?.id
+        UserDefaults.standard.set(overrides, forKey: "busx-station-overrides-v1")
         snapshots.removeValue(forKey: lineID)
         errors.remove(lineID)
         publish(now: Date())
@@ -132,7 +195,7 @@ final class LiveSampleStore: ObservableObject {
         let stop = stop(for: detail)
         let snapshot = snapshots[line.lineId]
         let fresh = snapshot.map { value in
-            now.timeIntervalSince(value.time) <= 90 && value.station == stop?.sId && value.order == stop?.order
+            now.timeIntervalSince(value.time) <= 60 && value.station == stop?.sId && value.order == stop?.order
         } ?? false
         let buses = fresh ? (snapshot?.buses ?? []) : []
         let estimates = buses.compactMap { bus -> Int? in
@@ -208,7 +271,8 @@ final class LiveSampleStore: ObservableObject {
         let token = UUID()
         generation = token
         fix = location
-        snapshots = [:]
+        activeKeys = followed
+        snapshots = snapshots.filter { Date().timeIntervalSince($0.value.time) <= 60 }
         errors = []
         stationTitle = location == nil ? "平水开发区站（样例）" : "按方向匹配站台"
         status = "正在更新"
@@ -216,16 +280,9 @@ final class LiveSampleStore: ObservableObject {
         do {
             let api = try api()
             while !Task.isCancelled && generation == token {
-                for key in followed.sorted() where catalog[key] == nil {
-                    do { try await restore(key, using: api) }
-                    catch { if Task.isCancelled { return } }
-                    guard generation == token, !Task.isCancelled else { return }
-                    publish(now: Date())
-                    try await Task.sleep(nanoseconds: 400_000_000)
-                }
                 await refresh(using: api, keys: followed, token: token)
-                for _ in 0..<6 {
-                    try await Task.sleep(nanoseconds: 10_000_000_000)
+                for _ in 0..<4 {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
                     guard generation == token else { return }
                     publish(now: Date())
                 }
@@ -248,7 +305,11 @@ final class LiveSampleStore: ObservableObject {
     }
 
     func lookup(_ keyword: String) async throws -> TransitAPI.SearchResponse {
-        try await api().search(keyword)
+        let service = try api()
+        let primary = try await service.search(keyword)
+        try Task.checkCancellation()
+        rememberDirectory(primary.lines)
+        return primary
     }
 
     func nearby(_ point: CLLocation) async throws -> [TransitAPI.NearbyStop] {

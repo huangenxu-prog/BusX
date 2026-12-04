@@ -27,24 +27,24 @@ struct TransitAPI {
         case invalidStop, emptyLine, mismatchedLine
     }
 
-    struct SearchResponse: Decodable {
+    struct SearchResponse: Codable {
         let lines: [SearchLine]
         let stations: [SearchStop]?
     }
-    struct SearchLine: Decodable, Hashable, Identifiable {
+    struct SearchLine: Codable, Hashable, Identifiable {
         var id: String { lineId }
         let name: String
         let lineId: String
         let isSubway: Bool?
         let directions: [SearchDirection]?
     }
-    struct SearchDirection: Decodable, Hashable {
+    struct SearchDirection: Codable, Hashable {
         let direction: Int
         let lineId: String
         let startSn: String
         let endSn: String
     }
-    struct Line: Decodable {
+    struct Line: Codable {
         let lineId: String
         let name: String
         let direction: Int?
@@ -55,7 +55,7 @@ struct TransitAPI {
         let price: String?
         let stationsNum: Int?
     }
-    struct Station: Decodable, Identifiable, Hashable {
+    struct Station: Codable, Identifiable, Hashable {
         let order: Int
         let sId: String
         let sn: String
@@ -74,7 +74,7 @@ struct TransitAPI {
         let reverseDirection: ReverseDirection?
         let empty: Bool?
     }
-    struct ReverseDirection: Decodable { let lineId: String }
+    struct ReverseDirection: Codable { let lineId: String }
     struct RefreshResponse: Decodable { let lines: [RefreshedLine] }
     struct RefreshedLine: Decodable { let line: Line; let buses: [Vehicle]? }
     struct ETA: Decodable {
@@ -132,7 +132,7 @@ struct TransitAPI {
         let targetStationId: String?
         let preArrivalTime: String?
     }
-    struct SearchStop: Decodable, Hashable, Identifiable {
+    struct SearchStop: Codable, Hashable, Identifiable {
         let sId: String
         let sn: String
         let lat: Double?
@@ -177,6 +177,10 @@ struct TransitAPI {
         var params = ["physical_st_id": physicalID]
         if let namesakeID, !namesakeID.isEmpty { params["namesake_st_id"] = namesakeID }
         return try await get("v1/stops/detail", params)
+    }
+
+    func searchMore(_ keyword: String) async throws -> SearchResponse {
+        try await get("v1/search/more", ["keyword": keyword, "type": "1"])
     }
 
     func detail(lineID: String) async throws -> Detail {

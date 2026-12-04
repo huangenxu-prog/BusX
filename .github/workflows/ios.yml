@@ -42,8 +42,18 @@ jobs:
           swiftc -parse-as-library BusX/TransitAPI.swift server/TransitAPISmoke.swift -o /tmp/busx-api-test
           /tmp/busx-api-test
           sed -n '/^struct Direction:/,/^private let ink /p' BusX/BusXApp.swift | sed '$d' > /tmp/BusXModels.swift
-          swiftc -parse-as-library BusX/TransitAPI.swift BusX/LiveSampleStore.swift /tmp/BusXModels.swift server/LocationSmoke.swift -o /tmp/busx-location-test
+          swiftc -parse-as-library BusX/TransitAPI.swift BusX/TransitStaticCache.swift BusX/LiveSampleStore.swift /tmp/BusXModels.swift server/LocationSmoke.swift -o /tmp/busx-location-test
           /tmp/busx-location-test
+      - name: Restore prewarmed static transit cache
+        if: github.ref_name == 'integration/shaoxing-data'
+        uses: actions/cache@v4
+        with:
+          path: BusX/TransitSeed.json
+          key: shaoxing-static-${{ github.run_id }}
+          restore-keys: shaoxing-static-
+      - name: Prewarm static routes and discover directory
+        if: github.ref_name == 'integration/shaoxing-data'
+        run: python3 server/prewarm_transit.py
       - name: Generate project
         run: xcodegen generate
       - name: Compile for iPhone

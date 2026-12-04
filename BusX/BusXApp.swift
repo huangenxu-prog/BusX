@@ -97,6 +97,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
 }
 
 private enum Destination: Hashable {
+    case directory
     case route(lineID: String, label: String, stationID: String?, order: Int?)
     case stop(name: String, physicalID: String, namesakeID: String?)
 }
@@ -122,6 +123,8 @@ struct RootView: View {
 
     @ViewBuilder private func destination(_ target: Destination) -> some View {
         switch target {
+        case .directory:
+            CityDirectoryPage(live: live)
         case let .route(lineID, label, stationID, order):
             RouteLoader(live: live, lineID: lineID, label: label, stationID: stationID,
                         order: order, followed: followed, toggle: toggle)
@@ -131,6 +134,7 @@ struct RootView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
         ZStack {
             NavigationStack(path: $homePath) {
                 HomeView(routes: live.routes, followed: followed, dataStatus: live.status,
@@ -156,7 +160,6 @@ struct RootView: View {
             .allowsHitTesting(selectedTab == 2)
             .accessibilityHidden(selectedTab != 2)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
             if atRoot {
                 BusTabBar(selection: $selectedTab)
                     .padding(.horizontal, 14)
@@ -170,7 +173,15 @@ struct RootView: View {
         .task(id: scenePhase) {
             if scenePhase == .active { location.locate() } else { location.stop() }
         }
-        .task(id: "\(scenePhase)-\(location.revision)-\(stored)") {
+        .task(id: "\(scenePhase)-\(stored)") {
+            if scenePhase == .active {
+                while !Task.isCancelled {
+                    await live.warm(followed: followed)
+                    do { try await Task.sleep(nanoseconds: 180_000_000_000) } catch { return }
+                }
+            }
+        }
+        .task(id: "\(scenePhase)-\(location.revision)-\(stored)-\(live.catalogRevision)") {
             if scenePhase == .active {
                 await live.run(location: location.fix, followed: followed)
             }
@@ -323,30 +334,41 @@ private struct RouteTile: View {
     let routeID: String
     let width: CGFloat
     let height: CGFloat
-
+    private var name: String { LiveSampleStore.name(routeID) }
+    private var artwork: UIImage? {
+        guard let image = HomeArtwork.panels[routeID]?.cgImage else { return nil }
+        let y = Int(Double(image.height) * 0.67)
+        guard let crop = image.cropping(to: CGRect(x: 0, y: y, width: image.width, height: image.height - y)) else { return nil }
+        return UIImage(cgImage: crop)
+    }
     var body: some View {
-        Group {
-            if let art = HomeArtwork.panels[routeID] {
-                Image(uiImage: art)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: width, height: height)
-            } else {
-                // Explicit failure state; the build verifies every original resource.
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(Color.gray.opacity(0.25))
-                    .overlay {
-                        Text(LiveSampleStore.name(routeID)).font(.system(size: 22, weight: .bold))
-                            .foregroundStyle(ink)
-                    }
+        let color = routeColor(name)
+        ZStack(alignment: .bottom) {
+            LinearGradient(colors: [color.opacity(0.79), color], startPoint: .topLeading, endPoint: .bottomTrailing)
+            if let artwork {
+                Image(uiImage: artwork).resizable().scaledToFill()
+                    .frame(width: width, height: height * 0.32)
+                    .clipped()
+                    .mask(LinearGradient(colors: [.clear, .black, .black], startPoint: .top, endPoint: .bottom))
             }
+            VStack(spacing: height * 0.06) {
+                HStack(alignment: .firstTextBaseline, spacing: 1) {
+                    Text(name).font(.system(size: min(39, width * (name.count > 4 ? 0.29 : 0.39)), weight: .bold, design: .default))
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                    if name.allSatisfy(\.isNumber) { Text("路").font(.system(size: 16, weight: .semibold)) }
+                }
+                Image(systemName: "bus.fill").font(.system(size: min(25, width * 0.28), weight: .medium))
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white)
+            .padding(.top, height * 0.15)
+            .padding(.horizontal, 5)
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 10))
-        .accessibilityLabel(routeID + "路")
+        .accessibilityLabel(name + "路")
     }
 }
-
 
 private extension Direction {
     func displayDestination(routeName: String) -> String {
@@ -586,6 +608,16 @@ private struct SearchPage: View {
                             }
                         }
                         Surface {
+                            NavigationLink(value: Destination.directory) {
+                                HStack {
+                                    Label("全市公交线路", systemImage: "list.bullet.rectangle").font(.headline).foregroundStyle(ink)
+                                    Spacer()
+                                    Text("已缓存 \(live.directory.count) 条").font(.caption).foregroundStyle(muted)
+                                    Image(systemName: "chevron.right").foregroundStyle(muted)
+                                }
+                            }.buttonStyle(.plain)
+                        }
+                        Surface {
                             VStack(alignment: .leading, spacing: 12) {
                                 Label("常用线路", systemImage: "star").font(.headline)
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 8)], spacing: 8) {
@@ -639,7 +671,8 @@ private struct SearchPage: View {
         .task(id: "\(active)-\(keyword)") {
             guard active, !keyword.isEmpty else { return }
             let term = keyword
-            results = nil; error = nil; loading = true
+            let cached = live.localLookup(term)
+            results = cached; error = nil; loading = cached.lines.isEmpty
             do {
                 try await Task.sleep(nanoseconds: 650_000_000)
                 let value = try await live.lookup(term)
@@ -647,7 +680,7 @@ private struct SearchPage: View {
                 results = value; loading = false
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { self.error = "查询失败，请重试"; loading = false }
+                if !Task.isCancelled { self.error = cached.lines.isEmpty ? "查询失败，请重试" : nil; loading = false }
             }
         }
         .task(id: "\(active)-\(location.revision)-\(nearbyNonce)") {
@@ -1123,5 +1156,34 @@ private struct StationMap: View {
             .navigationTitle("线路站点地图").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
         }
+    }
+}
+
+private struct CityDirectoryPage: View {
+    @ObservedObject var live: LiveSampleStore
+    @State private var query = ""
+    private var filtered: [TransitAPI.SearchLine] {
+        query.isEmpty ? live.directory : live.localLookup(query).lines
+    }
+    var body: some View {
+        List {
+            Section {
+                Text("已缓存 \(live.directory.count) 条接口返回线路；全市覆盖率尚未核实。其他线路请在查询页在线搜索。")
+                    .font(.caption).foregroundStyle(muted)
+            }
+            ForEach(filtered) { line in
+                NavigationLink(value: Destination.route(lineID: line.lineId, label: line.name, stationID: nil, order: nil)) {
+                    HStack {
+                        Text(line.name).font(.headline).foregroundStyle(routeColor(line.name))
+                        Spacer()
+                        if let d = line.directions?.first {
+                            Text(d.startSn + " — " + d.endSn).font(.caption).foregroundStyle(muted)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("绍兴公交线路")
+        .searchable(text: $query, prompt: "搜索已缓存线路")
     }
 }
