@@ -4,7 +4,7 @@ import SwiftUI
 struct OfficialTransitTrialView: View {
     let onReturn: () -> Void
     @State private var secret = ""
-    @State private var line = "1"
+    @State private var line = ""
     @State private var startPage = "1"
     @State private var size = 50
     @State private var pages: [OfficialTransitAPI.Page] = []
@@ -22,11 +22,12 @@ struct OfficialTransitTrialView: View {
     }
     private var candidates: [OfficialTransitAPI.Vehicle] {
         let key = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = pages.flatMap { $0.rows }.filter { $0.lineID == key }
+        let rows = pages.flatMap { $0.rows }.filter { key.isEmpty || $0.lineID == key }
         var unique: [String: OfficialTransitAPI.Vehicle] = [:]
         for row in rows {
-            if let old = unique[row.vehicleID], old.collected >= row.collected { continue }
-            unique[row.vehicleID] = row
+            let vehicleKey = row.lineID + ":" + row.vehicleID
+            if let old = unique[vehicleKey], old.collected >= row.collected { continue }
+            unique[vehicleKey] = row
         }
         return unique.values.sorted { $0.collected > $1.collected }
     }
@@ -64,9 +65,9 @@ struct OfficialTransitTrialView: View {
             SecureField("AppSecret", text: $secret)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
-            TextField("官方线路 ID", text: $line)
+            TextField("官方线路 ID（留空显示全部）", text: $line)
                 .textInputAutocapitalization(.never)
-            Text("默认试查 lineid = 1。尚无官方线路对照表，不能确认它一定是公交1路。密钥仅用于当前会话。")
+            Text("默认显示全部官方线路，不猜测线路编号。输入已确认的官方线路 ID 可筛选。密钥仅用于当前会话。")
                 .font(.footnote).foregroundStyle(ShaoxingTheme.secondary)
         }
     }
@@ -80,7 +81,7 @@ struct OfficialTransitTrialView: View {
             }
             TextField("起始页码", text: $startPage).keyboardType(.numberPad)
             Button("查询当前页") { begin(0) }.disabled(!ready)
-            Button("查找候选1路／指定ID（连续5页）") { begin(1) }.disabled(!ready)
+            Button("查询连续5页") { begin(1) }.disabled(!ready)
             Button("查询总数") { begin(2) }.disabled(!ready)
             if let total = total {
                 Text("总记录数：\(total)")
@@ -113,13 +114,13 @@ struct OfficialTransitTrialView: View {
     }
 
     private var observations: some View {
-        Section("匹配线路ID的车辆记录") {
-            Text("匹配 \(candidates.count) 辆（按车辆ID去重）")
+        Section("官方车辆记录") {
+            Text("显示 \(candidates.count) 条（按线路和车辆ID保留最新记录）")
             if candidates.isEmpty {
                 Text("抽查范围没有匹配记录，不代表该线路停运或不存在。")
                     .foregroundStyle(ShaoxingTheme.secondary)
             }
-            ForEach(candidates, id: \.vehicleID) { row in
+            ForEach(Array(candidates.enumerated()), id: \.offset) { _, row in
                 VStack(alignment: .leading, spacing: 6) {
                     Text("线路ID \(row.lineID) · 车辆 \(row.vehicleID)").font(.headline)
                     Text("采集：\(row.collected)")
