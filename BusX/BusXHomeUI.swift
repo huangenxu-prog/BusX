@@ -225,9 +225,35 @@ struct RouteCardView: View {
         return "开往 " + route.destination
     }
 
+    /// Splits "专0106路（绍兴大学附属医院就医专线）" into main name + remark.
+    /// Names without brackets are returned unchanged.
+    private var nameParts: (main: String, remark: String?) {
+        let name = route.routeName
+        guard let idx = name.firstIndex(where: { "（(".contains($0) }) else { return (name, nil) }
+        let main = String(name[..<idx]).trimmingCharacters(in: .whitespaces)
+        let remark = String(name[idx...])
+            .trimmingCharacters(in: CharacterSet(charactersIn: "（）() "))
+        guard !main.isEmpty else { return (name, nil) }
+        return (main, remark.isEmpty ? nil : remark)
+    }
+
+    private func remarkTag(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: ShaoxingTheme.TypeSize.caption))
+            .foregroundStyle(ShaoxingTheme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3)
+            .overlay {
+                RoundedRectangle(cornerRadius: ShaoxingTheme.Space.fareRadius)
+                    .strokeBorder(ShaoxingTheme.stationBorder, lineWidth: 1)
+            }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: ShaoxingTheme.Space.cardGap) {
             titleRow
+            if let remark = nameParts.remark { remarkTag(remark) }
             DashedRule()
             HStack(alignment: .bottom, spacing: ShaoxingTheme.Space.columnGap) {
                 arrivalMetric(title: route.arrival == nil ? route.arrivalStatus : "即将进站",
@@ -258,7 +284,7 @@ struct RouteCardView: View {
     }
 
     private var routeName: some View {
-        Text(verbatim: route.routeName)
+        Text(verbatim: nameParts.main)
             .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.route, weight: .bold))
             .foregroundStyle(ShaoxingTheme.green)
     }
@@ -279,8 +305,8 @@ struct RouteCardView: View {
             .accessibilityLabel("票价 \(route.fare)")
     }
 
-    // Use the single-line layout only if the complete text fits.
-    // Long names move to a second row rather than wrapping “路” alone or clipping.
+    // One line ("60路 开往 平水公交站 [1元]") when everything fits;
+    // otherwise "开往 …" drops to its own row under the route name.
     private var titleRow: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .firstTextBaseline, spacing: ShaoxingTheme.Space.titleGap) {
@@ -361,6 +387,8 @@ struct ShaoxingHomeView: View {
     let routeCount: Int
     let routes: [ShaoxingRouteItem]
     let emptyStatus: String
+    /// Extra space at the end of the list so the last card clears a floating tab bar.
+    var bottomInset: CGFloat = 0
     let onSelectStation: () -> Void
     let onRefresh: () async -> Void
     let onRetry: () -> Void
@@ -398,7 +426,8 @@ struct ShaoxingHomeView: View {
                         }
                     }
                     .padding(.horizontal, ShaoxingTheme.Space.listInset)
-                    .padding(.vertical, 4)
+                    .padding(.top, 4)
+                    .padding(.bottom, 4 + bottomInset)
                 }
                 .scrollIndicators(.hidden)
                 .refreshable { await onRefresh() }
