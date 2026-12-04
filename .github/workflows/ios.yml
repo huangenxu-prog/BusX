@@ -34,6 +34,16 @@ jobs:
             sips -s format png -z 1024 1024 Design/AppIcon-preview.jpg --out "$icon"
           fi
           sips -g pixelWidth -g pixelHeight -g hasAlpha "$icon"
+      - name: Test data decoding and directional stop matching
+        if: github.ref_name == 'integration/shaoxing-data'
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library BusX/TransitAPI.swift server/TransitAPISmoke.swift -o /tmp/busx-api-test
+          /tmp/busx-api-test
+          sed -n '/^struct Direction:/,/^private let ink /p' BusX/BusXApp.swift | sed '$d' > /tmp/BusXModels.swift
+          swiftc -parse-as-library BusX/TransitAPI.swift BusX/LiveSampleStore.swift /tmp/BusXModels.swift server/LocationSmoke.swift -o /tmp/busx-location-test
+          /tmp/busx-location-test
       - name: Generate project
         run: xcodegen generate
       - name: Compile for iPhone

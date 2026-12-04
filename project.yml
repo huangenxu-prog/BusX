@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.2.2"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "6"
 targets:
   BusX:
     type: application
@@ -18,7 +18,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: "我爱绍兴"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "用于查找附近公交站台。"
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: "用于匹配关注线路的附近乘车站。查询附近站点时，会向公交数据测试服务发送近似位置。"
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         CODE_SIGNING_ALLOWED: NO
     scheme:

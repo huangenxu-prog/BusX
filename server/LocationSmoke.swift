@@ -1,0 +1,56 @@
+import Foundation
+import CoreLocation
+
+@main
+struct LocationSmoke {
+    @MainActor static func main() throws {
+        let json = """
+        [
+          {"order":3,"sId":"a","sn":"东侧站","wgsLat":30.0,"wgsLng":120.0},
+          {"order":4,"sId":"b","sn":"远端站","wgsLat":30.02,"wgsLng":120.0}
+        ]
+        """
+        let opposite = """
+        [
+          {"order":17,"sId":"c","sn":"西侧站","wgsLat":30.00015,"wgsLng":120.0001},
+          {"order":18,"sId":"d","sn":"另一站","wgsLat":30.03,"wgsLng":120.0}
+        ]
+        """
+        let decoder = JSONDecoder()
+        let forward = try decoder.decode([TransitAPI.Station].self, from: Data(json.utf8))
+        let reverse = try decoder.decode([TransitAPI.Station].self, from: Data(opposite.utf8))
+        let point = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 30, longitude: 120), altitude: 0,
+                               horizontalAccuracy: 25, verticalAccuracy: -1, timestamp: Date())
+        precondition(LiveSampleStore.nearest(forward, from: point)?.sId == "a")
+        precondition(LiveSampleStore.nearest(reverse, from: point)?.sId == "c")
+        precondition(LiveSampleStore.nearest(reverse, from: point)?.order == 17)
+        precondition(LiveSampleStore.nearest(reverse, from: point)?.sn == "西侧站")
+        let far = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 31, longitude: 121), altitude: 0,
+                             horizontalAccuracy: 30, verticalAccuracy: -1, timestamp: Date())
+        precondition(LiveSampleStore.nearest(forward, from: far) == nil)
+        let inaccurate = CLLocation(coordinate: point.coordinate, altitude: 0, horizontalAccuracy: 2000,
+                                    verticalAccuracy: -1, timestamp: Date())
+        precondition(LiveSampleStore.nearest(forward, from: inaccurate) == nil)
+        let search = """
+        {"lines":[{"lineId":"r1","name":"60","isSubway":false,"directions":[{"direction":0,"lineId":"r1","startSn":"甲","endSn":"乙"}]}],
+         "stations":[{"sId":"c","sn":"西侧站","lat":30.00015,"lng":120.0001,"physicalStId":"p","namesakeStId":"n","isSubway":false}]}
+        """
+        let result = try decoder.decode(TransitAPI.SearchResponse.self, from: Data(search.utf8))
+        precondition(result.lines.first?.directions?.first?.lineId == "r1")
+        precondition(result.stations?.first?.physicalStId == "p")
+        let platforms = """
+        {"stations":[{"sId":"c","sn":"西侧站","lines":[{"lineId":"r1","name":"60","targetOrder":17,"endSn":"乙"}]}]}
+        """
+        let stops = try decoder.decode(TransitAPI.StopDetail.self, from: Data(platforms.utf8))
+        precondition(stops.stations.first?.lines?.first?.targetOrder == 17)
+        let detail = """
+        {"line":{"lineId":"r1","name":"D1001","firstTime":"06:20","lastTime":"18:10","price":"1元"},
+         "stations":[{"order":3,"sId":"a","sn":"东侧站","wgsLat":30.0,"wgsLng":120.0}],
+         "buses":[{"busId":"bus1","order":3}]}
+        """
+        let line = try decoder.decode(TransitAPI.Detail.self, from: Data(detail.utf8))
+        precondition(line.line?.price == "1元")
+        precondition(line.buses?.first?.order == 3)
+        print("PASS: opposite directions with different stop names/IDs, far location rejection, inaccurate fix rejection, line and stop decoding, fare, bus order (synthetic fixtures)")
+    }
+}

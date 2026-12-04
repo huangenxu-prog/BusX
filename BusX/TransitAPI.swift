@@ -29,14 +29,16 @@ struct TransitAPI {
 
     struct SearchResponse: Decodable {
         let lines: [SearchLine]
+        let stations: [SearchStop]?
     }
-    struct SearchLine: Decodable {
+    struct SearchLine: Decodable, Hashable, Identifiable {
+        var id: String { lineId }
         let name: String
         let lineId: String
         let isSubway: Bool?
         let directions: [SearchDirection]?
     }
-    struct SearchDirection: Decodable {
+    struct SearchDirection: Decodable, Hashable {
         let direction: Int
         let lineId: String
         let startSn: String
@@ -53,12 +55,14 @@ struct TransitAPI {
         let price: String?
         let stationsNum: Int?
     }
-    struct Station: Decodable, Identifiable {
+    struct Station: Decodable, Identifiable, Hashable {
         let order: Int
         let sId: String
         let sn: String
         let wgsLat: Double?
         let wgsLng: Double?
+        let physicalStId: String?
+        let namesakeStId: String?
         var id: String { sId + ":" + String(order) }
     }
     struct Detail: Decodable {
@@ -66,6 +70,7 @@ struct TransitAPI {
         let stations: [Station]?
         let depDesc: String?
         let preArrivalTime: String?
+        let buses: [Vehicle]?
         let reverseDirection: ReverseDirection?
         let empty: Bool?
     }
@@ -107,7 +112,8 @@ struct TransitAPI {
     struct NearbyResponse: Decodable {
         let stops: [NearbyStop]
     }
-    struct NearbyStop: Decodable {
+    struct NearbyStop: Decodable, Identifiable {
+        var id: String { sId + ":" + (physicalStId ?? "") }
         let sId: String
         let sn: String
         let distance: Double?
@@ -116,7 +122,8 @@ struct TransitAPI {
         let namesakeStId: String?
         let lines: [NearbyLine]?
     }
-    struct NearbyLine: Decodable {
+    struct NearbyLine: Decodable, Hashable, Identifiable {
+        var id: String { lineId + ":" + (targetStationId ?? "") }
         let lineId: String
         let name: String
         let direction: Int?
@@ -124,6 +131,23 @@ struct TransitAPI {
         let targetOrder: Int?
         let targetStationId: String?
         let preArrivalTime: String?
+    }
+    struct SearchStop: Decodable, Hashable, Identifiable {
+        let sId: String
+        let sn: String
+        let lat: Double?
+        let lng: Double?
+        let physicalStId: String?
+        let namesakeStId: String?
+        let isSubway: Bool?
+        var id: String { sId + ":" + (physicalStId ?? "") }
+    }
+    struct StopDetail: Decodable { let stations: [StopPlatform] }
+    struct StopPlatform: Decodable, Identifiable {
+        let sId: String
+        let sn: String
+        let lines: [NearbyLine]?
+        var id: String { sId }
     }
 
     private func get<T: Decodable>(_ path: String, _ params: [String: String]) async throws -> T {
@@ -147,6 +171,12 @@ struct TransitAPI {
 
     func search(_ keyword: String) async throws -> SearchResponse {
         try await get("v1/search", ["keyword": keyword])
+    }
+
+    func stopDetail(physicalID: String, namesakeID: String?) async throws -> StopDetail {
+        var params = ["physical_st_id": physicalID]
+        if let namesakeID, !namesakeID.isEmpty { params["namesake_st_id"] = namesakeID }
+        return try await get("v1/stops/detail", params)
     }
 
     func detail(lineID: String) async throws -> Detail {

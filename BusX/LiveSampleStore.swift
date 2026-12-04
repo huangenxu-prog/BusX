@@ -1,35 +1,32 @@
 import Foundation
 import SwiftUI
+import CoreLocation
 
 @MainActor
 final class LiveSampleStore: ObservableObject {
-    static let sampleRoutes = ["60", "61", "63", "101", "D1001"]
+    static let sampleRoutes = ["60", "101", "D1001", "61", "63"]
     static let sampleStop = "平水开发区"
-    // Verified forward direction IDs. Reverse IDs are resolved from the live API.
     private static let seeds = [
-        ("60", "57597861532"),
-        ("61", "57597861536"),
-        ("63", "57597861540"),
-        ("101", "57597861866"),
-        ("D1001", "0575169646716")
+        "60": "57597861532", "61": "57597861536", "63": "57597861540",
+        "101": "57597861866", "D1001": "0575169646716"
     ]
-
-    private struct Entry {
-        let route: String
-        let line: TransitAPI.Line
-        let stations: [TransitAPI.Station]
-        let stop: TransitAPI.Station
+    private struct Snapshot {
+        let station: String
+        let order: Int
+        let time: Date
+        let buses: [TransitAPI.Vehicle]
     }
-
     @Published private(set) var routes: [BusRoute] = []
     @Published private(set) var status = "正在连接"
-    private var entries: [Entry] = []
-    private var vehicles: [String: [TransitAPI.Vehicle]] = [:]
-    private var refreshedAt: Date?
-    private var unavailable = Set<String>()
+    @Published private(set) var stationTitle = "平水开发区站（样例）"
+    private var catalog: [String: [TransitAPI.Detail]] = [:]
+    private var snapshots: [String: Snapshot] = [:]
+    private var errors = Set<String>()
+    private var fix: CLLocation?
+    private var overrides: [String: String] = [:]
+    private var generation = UUID()
 
-    private func api() throws -> TransitAPI {
-        // Only the explicitly marked private sample build supplies the demo URL.
+    func api() throws -> TransitAPI {
         guard let resource = Bundle.main.url(forResource: "SampleEndpoint", withExtension: "plist"),
               let data = try? Data(contentsOf: resource),
               let config = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: String],
@@ -39,130 +36,229 @@ final class LiveSampleStore: ObservableObject {
         return try TransitAPI(baseURL: url)
     }
 
-    private func entry(_ detail: TransitAPI.Detail, route: String) -> Entry? {
-        guard let line = detail.line, let stations = detail.stations,
-              let stop = stations.first(where: { $0.sn == Self.sampleStop }),
-              stop.order > 0, !stop.sId.isEmpty else { return nil }
-        return Entry(route: route, line: line, stations: stations, stop: stop)
+    static func name(_ key: String) -> String {
+        String(key.split(separator: "|", maxSplits: 1).first ?? Substring(key))
     }
 
-    private func loadMissing(using api: TransitAPI) async {
-        for (name, forwardID) in Self.seeds {
-            if Task.isCancelled { return }
-            if entries.filter({ $0.route == name }).count == 2 { continue }
-            do {
-                let forward = try await api.detail(lineID: forwardID)
-                try Task.checkCancellation()
-                if let first = entry(forward, route: name) { insert(first) }
-                if let reverseID = forward.reverseDirection?.lineId, reverseID != forwardID {
-                    try await Task.sleep(nanoseconds: 700_000_000)
-                    let reverse = try await api.detail(lineID: reverseID)
-                    try Task.checkCancellation()
-                    if let second = entry(reverse, route: name) { insert(second) }
-                }
-            } catch {
-                if Task.isCancelled { return }
-            }
-            publish(now: Date())
-            try? await Task.sleep(nanoseconds: 700_000_000)
+    private func details(for lineID: String, using api: TransitAPI) async throws -> [TransitAPI.Detail] {
+        let forward = try await api.detail(lineID: lineID)
+        try Task.checkCancellation()
+        var pair = [forward]
+        if let reverse = forward.reverseDirection?.lineId, reverse != lineID {
+            try await Task.sleep(nanoseconds: 400_000_000)
+            let other = try await api.detail(lineID: reverse)
+            try Task.checkCancellation()
+            pair.append(other)
         }
+        return pair
     }
 
-    private func insert(_ entry: Entry) {
-        entries.removeAll { $0.line.lineId == entry.line.lineId }
-        entries.append(entry)
-    }
-
-    private func refresh(using api: TransitAPI) async {
-        var newVehicles: [String: [TransitAPI.Vehicle]] = [:]
-        var errors = Set(entries.map { $0.line.lineId })
-        // Two bounded batches rather than one request per direction.
-        for start in stride(from: 0, to: entries.count, by: 5) {
-            if Task.isCancelled { return }
-            let group = Array(entries[start..<min(start + 5, entries.count)])
-            do {
-                let result = try await api.refresh(pairs: group.map { (lineID: $0.line.lineId, stop: $0.stop) })
-                try Task.checkCancellation()
-                let allowed = Set(group.map { $0.line.lineId })
-                for line in result.lines where allowed.contains(line.line.lineId) {
-                    newVehicles[line.line.lineId] = line.buses ?? []
-                    errors.remove(line.line.lineId)
-                }
-            } catch {
-                if Task.isCancelled { return }
-            }
-            if start + 5 < entries.count { try? await Task.sleep(nanoseconds: 700_000_000) }
+    func loadRoute(lineID: String, label: String) async throws -> String {
+        if let key = catalog.first(where: { $0.value.contains { $0.line?.lineId == lineID } })?.key {
+            return key
         }
-        if Task.isCancelled { return }
-        vehicles = newVehicles
-        unavailable = errors
-        refreshedAt = Date()
-        status = entries.isEmpty ? "线路加载失败" :
-            (errors.isEmpty && entries.count == 10 ? "实时样例" : "部分数据不可用")
+        let pair = try await details(for: lineID, using: api())
+        let ids = pair.compactMap { $0.line?.lineId }.sorted()
+        guard let first = ids.first else { throw TransitAPI.Failure.emptyLine }
+        let key = Self.seeds.first(where: { ids.contains($0.value) })?.key ??
+            Self.normalized(label) + "|" + first
+        catalog[key] = pair
         publish(now: Date())
+        return key
+    }
+
+    static func normalized(_ value: String) -> String {
+        let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.hasSuffix("路") ? String(s.dropLast()) : s
+    }
+
+    private func restore(_ key: String, using api: TransitAPI) async throws {
+        if catalog[key] != nil { return }
+        let id = Self.seeds[key] ?? key.split(separator: "|", maxSplits: 1).last.map(String.init)
+        guard let id, !id.isEmpty else { throw TransitAPI.Failure.emptyLine }
+        let pair = try await details(for: id, using: api)
+        try Task.checkCancellation()
+        catalog[key] = pair
+    }
+
+    static func distance(_ station: TransitAPI.Station, from fix: CLLocation) -> Double? {
+        guard let lat = station.wgsLat, let lng = station.wgsLng,
+              lat.isFinite, lng.isFinite, (-90...90).contains(lat), (-180...180).contains(lng) else { return nil }
+        return fix.distance(from: CLLocation(latitude: lat, longitude: lng))
+    }
+
+    // The two directions are matched independently using their own station ID and order.
+    // Never infer the road side or pair by identical station names.
+    static func nearest(_ stations: [TransitAPI.Station], from fix: CLLocation, maximum: Double = 1500) -> TransitAPI.Station? {
+        guard fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 1500,
+              CLLocationCoordinate2DIsValid(fix.coordinate) else { return nil }
+        return stations.compactMap { s -> (TransitAPI.Station, Double)? in
+            guard s.order > 0, !s.sId.isEmpty, let meters = distance(s, from: fix), meters <= maximum else { return nil }
+            return (s, meters)
+        }.min { a, b in a.1 == b.1 ? a.0.order < b.0.order : a.1 < b.1 }?.0
+    }
+
+    private func stop(for detail: TransitAPI.Detail) -> TransitAPI.Station? {
+        let stations = detail.stations ?? []
+        if let id = detail.line?.lineId, let selected = overrides[id],
+           let station = stations.first(where: { $0.id == selected }) { return station }
+        if let fix { return Self.nearest(stations, from: fix) }
+        return stations.first { $0.sn == Self.sampleStop && $0.order > 0 && !$0.sId.isEmpty }
+    }
+
+    func selectedStop(lineID: String) -> TransitAPI.Station? {
+        guard let detail = catalog.values.flatMap({ $0 }).first(where: { $0.line?.lineId == lineID }) else { return nil }
+        return stop(for: detail)
+    }
+
+    func chooseStation(lineID: String, station: TransitAPI.Station?) {
+        overrides[lineID] = station?.id
+        snapshots.removeValue(forKey: lineID)
+        errors.remove(lineID)
+        publish(now: Date())
+    }
+
+    private func seconds(_ eta: TransitAPI.ETA, observed: Date, now: Date) -> Int? {
+        if let timestamp = eta.arrivalTime, timestamp >= 0 {
+            return eta.secondsRemaining(at: now)
+        }
+        guard let travel = eta.travelTime, (0...86400).contains(travel) else { return nil }
+        let value = Double(travel) - max(0, now.timeIntervalSince(observed))
+        return value >= 0 ? Int(ceil(value)) : nil
+    }
+
+    private func direction(_ detail: TransitAPI.Detail, now: Date) -> Direction? {
+        guard let line = detail.line else { return nil }
+        let stop = stop(for: detail)
+        let snapshot = snapshots[line.lineId]
+        let fresh = snapshot.map { value in
+            now.timeIntervalSince(value.time) <= 90 && value.station == stop?.sId && value.order == stop?.order
+        } ?? false
+        let buses = fresh ? (snapshot?.buses ?? []) : []
+        let estimates = buses.compactMap { bus -> Int? in
+            guard let eta = bus.eta, let snapshot else { return nil }
+            return seconds(eta, observed: snapshot.time, now: now)
+        }.sorted()
+        func minutes(_ i: Int) -> Int? {
+            estimates.indices.contains(i) ? Int(ceil(Double(estimates[i]) / 60)) : nil
+        }
+        let state = stop == nil ? "未匹配站台" :
+            (errors.contains(line.lineId) ? "更新失败" :
+                (!fresh ? "等待实时数据" : (estimates.isEmpty ? "暂无到站预测" : "预计到站")))
+        let distance = fix.flatMap { point in stop.flatMap { Self.distance($0, from: point) } }.map { Int($0.rounded()) }
+        return Direction(id: line.lineId, destination: line.endSn ?? "终点待确认",
+            first: line.firstTime ?? "—", last: line.lastTime ?? "—", fare: line.price ?? "—",
+            station: stop?.sn ?? "未匹配站台", stationID: stop?.sId, stationOrder: stop?.order,
+            distance: distance, arrival: minutes(0), next: minutes(1), stations: detail.stations ?? [],
+            vehicleOrders: Array(Set(buses.compactMap { $0.order })).sorted(), arrivalStatus: state)
     }
 
     private func publish(now: Date) {
-        let fresh = refreshedAt.map { now.timeIntervalSince($0) <= 90 } ?? false
-        routes = Self.sampleRoutes.compactMap { name in
-            let directions = entries.filter { $0.route == name }.sorted {
-                ($0.line.direction ?? 0) < ($1.line.direction ?? 0)
-            }.map { entry in
-                let id = entry.line.lineId
-                let estimates = fresh ? (vehicles[id] ?? []).compactMap { bus -> Int? in
-                    guard let eta = bus.eta else { return nil }
-                    // Absolute timestamps allow expiry and countdown between refreshes.
-                    guard eta.arrivalTime != nil, eta.arrivalTime != -1 else { return nil }
-                    return eta.secondsRemaining(at: now)
-                }.sorted() : []
-                let state: String
-                if unavailable.contains(id) { state = "更新失败" }
-                else if !fresh { state = "等待实时数据" }
-                else if estimates.isEmpty { state = "暂无到站预测" }
-                else { state = "预计到站" }
-                func minutes(_ index: Int) -> Int? {
-                    guard estimates.indices.contains(index) else { return nil }
-                    return Int(ceil(Double(estimates[index]) / 60))
-                }
-                return Direction(id: id, destination: entry.line.endSn ?? "终点待确认",
-                    first: entry.line.firstTime ?? "—", last: entry.line.lastTime ?? "—",
-                    interval: "—", station: entry.stop.sn, distance: nil, walk: nil,
-                    arrival: minutes(0), remaining: nil, next: minutes(1), nextRemaining: nil,
-                    stops: entry.stations.map { $0.sn }, arrivalStatus: state)
-            }
-            return directions.isEmpty ? nil : BusRoute(id: name, directions: directions)
+        let keys = Self.sampleRoutes.filter { catalog[$0] != nil } + catalog.keys.filter { !Self.sampleRoutes.contains($0) }.sorted()
+        routes = keys.compactMap { key in
+            let directions = (catalog[key] ?? []).sorted {
+                ($0.line?.direction ?? 0) < ($1.line?.direction ?? 0)
+            }.compactMap { direction($0, now: now) }
+            return directions.isEmpty ? nil : BusRoute(id: key, directions: directions)
         }
     }
 
-    func run() async {
-        // A restarted foreground task must not reuse a countdown from the background.
-        vehicles = [:]
-        refreshedAt = nil
-        unavailable = []
-        publish(now: Date())
+    private func refresh(using api: TransitAPI, keys: Set<String>, token: UUID) async {
+        let pairs: [(lineID: String, stop: TransitAPI.Station)] = keys.sorted().flatMap { key in
+            (catalog[key] ?? []).compactMap { detail in
+                guard let id = detail.line?.lineId, let stop = stop(for: detail) else { return nil }
+                return (lineID: id, stop: stop)
+            }
+        }
+        for start in stride(from: 0, to: pairs.count, by: 5) {
+            if Task.isCancelled || generation != token { return }
+            let group = Array(pairs[start..<min(start + 5, pairs.count)])
+            do {
+                let response = try await api.refresh(pairs: group)
+                try Task.checkCancellation()
+                guard generation == token else { return }
+                let received = Date()
+                for pair in group {
+                    // A manually selected stop may have changed while the request was in flight.
+                    guard selectedStop(lineID: pair.lineID)?.id == pair.stop.id else { continue }
+                    if let row = response.lines.first(where: { $0.line.lineId == pair.lineID }) {
+                        snapshots[pair.lineID] = Snapshot(station: pair.stop.sId, order: pair.stop.order, time: received, buses: row.buses ?? [])
+                        errors.remove(pair.lineID)
+                    } else {
+                        snapshots.removeValue(forKey: pair.lineID)
+                        errors.insert(pair.lineID)
+                    }
+                }
+            } catch {
+                if Task.isCancelled || generation != token { return }
+                for pair in group {
+                    snapshots.removeValue(forKey: pair.lineID)
+                    errors.insert(pair.lineID)
+                }
+            }
+            publish(now: Date())
+            if start + 5 < pairs.count { try? await Task.sleep(nanoseconds: 700_000_000) }
+        }
+        guard !Task.isCancelled, generation == token else { return }
+        status = keys.isEmpty ? "暂无关注线路" : pairs.isEmpty ? "附近无匹配站台" :
+            (keys.allSatisfy { catalog[$0] != nil } && errors.intersection(Set(pairs.map { $0.lineID })).isEmpty ? "实时公交" : "部分数据暂不可用")
+    }
+
+    func run(location: CLLocation?, followed: Set<String>) async {
+        let token = UUID()
+        generation = token
+        fix = location
+        snapshots = [:]
+        errors = []
+        stationTitle = location == nil ? "平水开发区站（样例）" : "按方向匹配站台"
         status = "正在更新"
+        publish(now: Date())
         do {
             let api = try api()
-            while !Task.isCancelled {
-                if entries.count < 10 {
-                    status = "加载线路"
-                    await loadMissing(using: api)
+            while !Task.isCancelled && generation == token {
+                for key in followed.sorted() where catalog[key] == nil {
+                    do { try await restore(key, using: api) }
+                    catch { if Task.isCancelled { return } }
+                    guard generation == token, !Task.isCancelled else { return }
+                    publish(now: Date())
+                    try await Task.sleep(nanoseconds: 400_000_000)
                 }
-                if Task.isCancelled { return }
-                await refresh(using: api)
+                await refresh(using: api, keys: followed, token: token)
                 for _ in 0..<6 {
                     try await Task.sleep(nanoseconds: 10_000_000_000)
+                    guard generation == token else { return }
                     publish(now: Date())
                 }
             }
         } catch is CancellationError {
-            // The scene is inactive; no background polling.
         } catch {
-            if Task.isCancelled { return }
-            status = "连接未配置"
-            vehicles = [:]
-            refreshedAt = nil
-            publish(now: Date())
+            if generation == token && !Task.isCancelled { status = "连接未配置" }
         }
+    }
+
+    // A detail page can refresh its own selected station without polling all unrelated routes.
+    func refreshDirection(lineID: String, station: TransitAPI.Station) async throws -> TransitAPI.Realtime {
+        let api = try api()
+        return try await api.realtime(lineID: lineID, stop: station)
+    }
+
+    func currentDetail(lineID: String) async throws -> TransitAPI.Detail {
+        let api = try api()
+        return try await api.detail(lineID: lineID)
+    }
+
+    func lookup(_ keyword: String) async throws -> TransitAPI.SearchResponse {
+        try await api().search(keyword)
+    }
+
+    func nearby(_ point: CLLocation) async throws -> [TransitAPI.NearbyStop] {
+        // Send a coarsened position only for the explicitly requested nearby-stop feature.
+        let lat = (point.coordinate.latitude * 1000).rounded() / 1000
+        let lng = (point.coordinate.longitude * 1000).rounded() / 1000
+        return try await api().nearby(latitude: lat, longitude: lng, limit: 10).stops.filter { $0.isSubway != true }
+    }
+
+    func platforms(physicalID: String, namesakeID: String?) async throws -> TransitAPI.StopDetail {
+        try await api().stopDetail(physicalID: physicalID, namesakeID: namesakeID)
     }
 }
