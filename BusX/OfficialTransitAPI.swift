@@ -38,6 +38,10 @@ struct OfficialTransitAPI {
         let stored: String
         let nextID: String
         let nextDistance: String
+        let nextName: String
+        let nextOrder: String
+        let arrivalRaw: String
+        let arrivalMessage: String
 
         init(_ object: [String: Any]) {
             func v(_ key: String) -> String { OfficialTransitAPI.string(object[key]) ?? "—" }
@@ -52,14 +56,29 @@ struct OfficialTransitAPI {
             stored = v("storage_date")
             nextID = v("nextid")
             nextDistance = v("nextdistance")
+            nextName = v("nextname")
+            nextOrder = v("nextnum")
+            arrivalRaw = v("arrivedate")
+            arrivalMessage = v("realarrivemessage")
+        }
+
+        func arrivalMinutes(at now: Date = Date()) -> Int? {
+            guard let collectedDate, (0...120).contains(now.timeIntervalSince(collectedDate)) else { return nil }
+            let date: Date?
+            if let n = Double(arrivalRaw), n > 0, n.isFinite {
+                let divisor = n > 1e14 ? 1e6 : n > 1e11 ? 1e3 : 1.0
+                date = Date(timeIntervalSince1970: n / divisor)
+            } else {
+                date = OfficialTransitAPI.chinaDate(arrivalRaw)
+            }
+            guard let date else { return nil }
+            let delta = date.timeIntervalSince(now)
+            guard (0...7200).contains(delta) else { return nil }
+            return Int(ceil(delta / 60))
         }
 
         var collectedDate: Date? {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.timeZone = TimeZone(identifier: "Asia/Shanghai")
-            f.dateFormat = "yyyy-MM-dd HH:mm:ss"
-            return f.date(from: collected)
+            OfficialTransitAPI.chinaDate(collected)
         }
     }
 
@@ -72,6 +91,14 @@ struct OfficialTransitAPI {
         let receivedAt: Date
         var latest: Date? { rows.compactMap { $0.collectedDate }.max() }
         var oldest: Date? { rows.compactMap { $0.collectedDate }.min() }
+    }
+
+    static func chinaDate(_ raw: String) -> Date? {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        return f.date(from: raw)
     }
 
     static func string(_ value: Any?) -> String? {
@@ -154,7 +181,7 @@ struct OfficialTransitAPI {
         func encode(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? "" }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 25
+        request.timeoutInterval = 90
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
@@ -199,6 +226,29 @@ struct OfficialTransitAPI {
         let (rawData, dataMS) = try await post(Self.gatewayURL, params: params, session: session)
         try Task.checkCancellation()
         return (try Self.payload(rawData), signMS, dataMS)
+    }
+
+    static func records(_ value: Any, depth: Int = 0) throws -> [[String: String]] {
+        guard depth < 6 else { throw Failure.response }
+        let decoded = unwrap(value)
+        if let array = decoded as? [[String: Any]] {
+            return array.map { $0.compactMapValues { string($0) } }
+        }
+        if let dict = decoded as? [String: Any], let data = dict["data"] {
+            return try records(data, depth: depth + 1)
+        }
+        throw Failure.response
+    }
+
+    func records(id: String, page: Int, size: Int) async throws -> [[String: String]] {
+        let (data, _, _) = try await call(id: id + "fy", business: ["pageNum": String(page), "pageSize": String(size)])
+        return try Self.records(data)
+    }
+
+    func count(id: String) async throws -> Int {
+        let (data, _, _) = try await call(id: id, business: [:])
+        guard let count = Self.total(data) else { throw Failure.missingCount }
+        return count
     }
 
     func page(_ number: Int, size: Int) async throws -> Page {

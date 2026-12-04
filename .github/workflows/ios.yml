@@ -44,16 +44,12 @@ jobs:
           sed -n '/^struct Direction:/,/^private let ink /p' BusX/BusXApp.swift | sed '$d' > /tmp/BusXModels.swift
           swiftc -parse-as-library BusX/TransitAPI.swift BusX/TransitStaticCache.swift BusX/LiveSampleStore.swift BusX/StationBoardStore.swift /tmp/BusXModels.swift server/LocationSmoke.swift -o /tmp/busx-location-test
           /tmp/busx-location-test
-      - name: Restore prewarmed static transit cache
-        if: github.ref_name == 'integration/shaoxing-data'
-        uses: actions/cache@v4
-        with:
-          path: BusX/TransitSeed.json
-          key: shaoxing-static-${{ github.run_id }}
-          restore-keys: shaoxing-static-
-      - name: Prewarm static routes and discover directory
-        if: github.ref_name == 'integration/shaoxing-data'
-        run: python3 server/prewarm_transit.py
+      - name: Test official gateway decoding
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library BusX/OfficialTransitAPI.swift server/OfficialTransitSmoke.swift -o /tmp/busx-official-test
+          /tmp/busx-official-test
       - name: Generate project
         run: xcodegen generate
       - name: Compile for iPhone

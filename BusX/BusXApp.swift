@@ -5,8 +5,7 @@ import UIKit
 
 @main
 struct BusXApp: App {
-    @State private var officialMode = true
-    var body: some Scene { WindowGroup { if officialMode { OfficialBusRoot(onLegacy: { officialMode = false }) } else { RootView() } } }
+    var body: some Scene { WindowGroup { OfficialBusRoot(onLegacy: {}) } }
 }
 
 struct Direction: Identifiable, Hashable {
