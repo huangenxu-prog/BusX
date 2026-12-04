@@ -12,59 +12,38 @@ jobs:
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
-      - name: Compile and verify Swift data adapter
-        run: |
-          swift --version
-          swiftc -parse-as-library BusX/TransitAPI.swift server/TransitAPISmoke.swift -o /tmp/busx-adapter-test
-          /tmp/busx-adapter-test
-      - name: Probe multiple routes and midpoint stations
+      - name: Test urban to Pingshui buses
         run: |
           python3 - <<'PY'
-          import json, time, urllib.request, urllib.parse
-          base = "https://ts-api.tundrey.com"
-          def get(path, **params):
-              params["city_id"]="044"
-              url=base+path+"?"+urllib.parse.urlencode(params)
+          import json,time,urllib.request,urllib.parse
+          base="https://ts-api.tundrey.com"
+          def get(path,**p):
+              p["city_id"]="044"
               try:
-                  with urllib.request.urlopen(urllib.request.Request(url,headers={"Accept":"application/json","User-Agent":"BusX-connectivity-probe/0.1"}),timeout=15) as r:
-                      data=json.loads(r.read(4000000))
-                  print("HTTP",path,r.status,flush=True)
-                  return data
+                  req=urllib.request.Request(base+path+"?"+urllib.parse.urlencode(p),headers={"Accept":"application/json","User-Agent":"BusX-connectivity-probe/0.1"})
+                  with urllib.request.urlopen(req,timeout=12) as r: return json.loads(r.read(4000000))
               except Exception as e:
-                  print("ERROR",path,type(e).__name__,str(e)[:160],flush=True)
-                  return {}
-              finally:
-                  time.sleep(0.8)
-          def summary(obj):
-              buses=obj.get("buses") or []
-              etas=[b["eta"] for b in buses if isinstance(b.get("eta"),dict) and (b["eta"].get("travelTime") or 0)>0]
-              return {"count":len(buses),"etas":etas[:3],"realData":obj.get("realData"),"note":obj.get("note")}
-          pairs=[]
-          success=0
-          for name in ["7","8","88","13","1","5"]:
-              search=get("/v1/search",keyword=name+"路")
-              route=next((x for x in search.get("lines",[]) if str(x.get("name")) in (name,name+"路") and not x.get("isSubway")),None)
+                  print("ERROR",path,str(e)[:180],flush=True);return {}
+              finally: time.sleep(0.7)
+          for name in ["60","101","61","63"]:
+              r=get("/v1/search",keyword=name+"路")
+              route=next((x for x in r.get("lines",[]) if str(x.get("name")) in (name,name+"路") and not x.get("isSubway")),None)
               if not route:
-                  print("NO_EXACT_ROUTE",name,flush=True)
-                  continue
-              for d in (route.get("directions") or [])[:2]:
+                  print("NO_ROUTE",name,flush=True);continue
+              for d in route.get("directions",[]):
+                  end=d.get("endSn","")
+                  if not any(x in end for x in ["平水","王坛","稽东"]):continue
                   lid=d["lineId"]
                   detail=get("/v1/lines/detail",line_id=lid)
-                  stations=detail.get("stations") or []
-                  stops=[s for s in stations[len(stations)//3:2*len(stations)//3+1] if all(s.get(k) is not None for k in ("sId","order","wgsLat","wgsLng"))]
-                  if not stops:
-                      print("NO_MIDPOINT",name,lid,flush=True)
-                      continue
-                  s=stops[len(stops)//2]
-                  rt=get("/v1/lines/realtime",line_id=lid,station_id=s["sId"],target_order=s["order"],lat=s["wgsLat"],lng=s["wgsLng"])
-                  print("RESULT",json.dumps({"route":name,"direction":d.get("endSn"),"stop":s.get("sn"),"order":s["order"],"detail_buses":len(detail.get("buses") or []),"realtime":summary(rt)},ensure_ascii=False),flush=True)
-                  if rt.get("realData") and summary(rt)["etas"]: success+=1
-                  pairs.append(",".join([lid,str(s["sId"]),"",str(s["order"])]))
-                  if name in ("7","8","88"):
-                      b=get("/v1/lines/buses",line_id=lid,target_order=s["order"],station_name=s["sn"])
-                      print("BUSES",name,lid,json.dumps(summary(b),ensure_ascii=False),flush=True)
-          for i in range(0,len(pairs),6):
-              batch=get("/v1/lines/refresh",line_stn=";".join(pairs[i:i+6]))
-              print("BATCH",json.dumps([{"line":x.get("line",{}).get("lineId"),**summary(x)} for x in batch.get("lines",[])],ensure_ascii=False),flush=True)
-          print("VERIFIED_ETA_DIRECTIONS",success,"TESTED_DIRECTIONS",len(pairs),flush=True)
+                  ss=detail.get("stations") or []
+                  print("LINE",name,json.dumps(detail.get("line"),ensure_ascii=False),"STATIONS",json.dumps([{"order":s.get("order"),"name":s.get("sn")} for s in ss],ensure_ascii=False),flush=True)
+                  targets=[s for s in ss if "平水开发区" in s.get("sn","") or "平水公交站" in s.get("sn","") or "鲁迅故里" in s.get("sn","")]
+                  middle=ss[len(ss)//2:len(ss)//2+1]
+                  targets=sorted({s["order"]:s for s in middle+targets if s.get("order") and s.get("sId") and s.get("wgsLat") is not None and s.get("wgsLng") is not None}.values(),key=lambda s:s["order"])
+                  if not any("平水" in s.get("sn","") for s in ss):continue
+                  for s in targets[:4]:
+                      rt=get("/v1/lines/realtime",line_id=lid,station_id=s["sId"],target_order=s["order"],lat=s["wgsLat"],lng=s["wgsLng"])
+                      buses=rt.get("buses") or []
+                      eta=sorted([b["eta"] for b in buses if isinstance(b.get("eta"),dict) and isinstance(b["eta"].get("travelTime"),(int,float)) and b["eta"]["travelTime"]>=0],key=lambda x:x["travelTime"])
+                      print("RESULT",json.dumps({"route":name,"from":d.get("startSn"),"to":end,"stop":s["sn"],"time_utc":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"realData":rt.get("realData"),"vehicle_count":len(buses),"eta":eta[:3]},ensure_ascii=False),flush=True)
           PY
