@@ -400,9 +400,10 @@ struct ShaoxingHomeView: View {
                                onSelectStation: onSelectStation)
             GeometryReader { proxy in
                 let gap = ShaoxingTheme.Space.listGap
-                // Fit four cards if there is enough room; never clip text to force it.
+                let visibleCards: CGFloat = 3   // 一屏显示几张卡片
+                let visibleHeight = proxy.size.height - bottomInset   // 扣掉悬浮 TabBar 占的位置
                 let cardHeight = max(ShaoxingTheme.Space.cardMinimumHeight,
-                                     (proxy.size.height - 3 * gap - 8) / 4)
+                                     (visibleHeight - (visibleCards - 1) * gap - 8) / visibleCards)
                 ScrollView {
                     LazyVStack(spacing: gap) {
                         if routes.isEmpty {
