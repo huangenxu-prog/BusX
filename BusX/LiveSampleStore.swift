@@ -27,12 +27,13 @@ final class LiveSampleStore: ObservableObject {
     private var vehicles: [String: [TransitAPI.Vehicle]] = [:]
     private var refreshedAt: Date?
     private var unavailable = Set<String>()
-    private var running = false
 
     private func api() throws -> TransitAPI {
         // Only the explicitly marked private sample build supplies the demo URL.
-        guard let value = Bundle.main.object(forInfoDictionaryKey: "BusXSampleEndpoint") as? String,
-              let url = URL(string: value), !value.isEmpty else {
+        guard let resource = Bundle.main.url(forResource: "SampleEndpoint", withExtension: "plist"),
+              let data = try? Data(contentsOf: resource),
+              let config = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: String],
+              let value = config["endpoint"], let url = URL(string: value), !value.isEmpty else {
             throw TransitAPI.Failure.invalidEndpoint
         }
         return try TransitAPI(baseURL: url)
@@ -135,9 +136,11 @@ final class LiveSampleStore: ObservableObject {
 
     func run() async {
         // A restarted foreground task must not reuse a countdown from the background.
-        guard !running else { return }
-        running = true
-        defer { running = false }
+        vehicles = [:]
+        refreshedAt = nil
+        unavailable = []
+        publish(now: Date())
+        status = "正在更新"
         do {
             let api = try api()
             while !Task.isCancelled {
@@ -155,6 +158,7 @@ final class LiveSampleStore: ObservableObject {
         } catch is CancellationError {
             // The scene is inactive; no background polling.
         } catch {
+            if Task.isCancelled { return }
             status = "连接未配置"
             vehicles = [:]
             refreshedAt = nil
