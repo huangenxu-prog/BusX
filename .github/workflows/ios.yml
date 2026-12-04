@@ -1,7 +1,7 @@
 name: iOS Build
 on:
   push:
-    branches: [main]
+    branches: [main, integration/shaoxing-data]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +26,11 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild -project BusX.xcodeproj -scheme BusX -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log
+      - name: Verify bundled sample configuration
+        if: github.ref_name == 'integration/shaoxing-data'
+        run: |
+          test -f build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
+          /usr/libexec/PlistBuddy -c 'Print :endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
