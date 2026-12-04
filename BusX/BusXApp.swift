@@ -168,6 +168,7 @@ struct RootView: View {
                     .padding(.bottom, 3)
             }
         }
+        .font(.system(size: ShaoxingTheme.TypeSize.body))
         .tint(orange)
         .background { HomeCanvas().ignoresSafeArea() }
         .preferredColorScheme(.light)
@@ -242,7 +243,7 @@ private struct HomeView: View {
                                 Text(stop.sn).foregroundStyle(ink)
                                 Spacer()
                                 if let distance = stop.distance, distance.isFinite {
-                                    Text("约 \(Int(distance)) 米").font(.caption).foregroundStyle(muted)
+                                    Text("约 \(Int(distance)) 米").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
                                 }
                                 if board.selectedID == stop.id { Image(systemName: "checkmark").foregroundStyle(orange) }
                             }
@@ -392,14 +393,14 @@ private struct SearchPage: View {
                             Surface {
                                 VStack(alignment: .leading, spacing: 12) {
                                     HStack {
-                                        Label("最近查询", systemImage: "clock").font(.headline)
+                                        Label("最近查询", systemImage: "clock").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
                                         Spacer()
-                                        Button("清空") { historyStorage = "" }.font(.subheadline)
+                                        Button("清空") { historyStorage = "" }.font(.system(size: ShaoxingTheme.TypeSize.subheadline))
                                     }
                                     ForEach(history, id: \.self) { value in
                                         Button { query = value; mode = 0 } label: {
                                             HStack { Text(value); Spacer(); Image(systemName: "arrow.up.left") }
-                                                .font(.subheadline).foregroundStyle(ink)
+                                                .font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(ink)
                                         }.buttonStyle(.plain)
                                     }
                                 }
@@ -408,21 +409,23 @@ private struct SearchPage: View {
                         Surface {
                             NavigationLink(value: Destination.directory) {
                                 HStack {
-                                    Label("全市公交线路", systemImage: "list.bullet.rectangle").font(.headline).foregroundStyle(ink)
+                                    Label("全市公交线路", systemImage: "list.bullet.rectangle").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundStyle(ink)
                                     Spacer()
-                                    Text("已缓存 \(live.directory.count) 条").font(.caption).foregroundStyle(muted)
+                                    Text("已缓存 \(live.directory.count) 条").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
                                     Image(systemName: "chevron.right").foregroundStyle(muted)
                                 }
                             }.buttonStyle(.plain)
                         }
                         Surface {
                             VStack(alignment: .leading, spacing: 12) {
-                                Label("常用线路", systemImage: "star").font(.headline)
+                                Label("常用线路", systemImage: "star").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
                                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 8)], spacing: 8) {
                                     ForEach(live.routes.filter { followed.contains($0.id) }) { route in
                                         if let direction = route.directions.first {
                                             NavigationLink(value: Destination.route(lineID: direction.id, label: route.name, stationID: nil, order: nil)) {
-                                                Text(presentationRouteName(route.name)).font(ShaoxingTheme.serif(16, weight: .bold))
+                                                Text(presentationRouteName(route.name)).font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.stationRow, weight: .bold))
+                                                    .multilineTextAlignment(.center)
+                                                    .fixedSize(horizontal: false, vertical: true)
                                                     .foregroundStyle(ShaoxingTheme.green).frame(maxWidth: .infinity).padding(.vertical, 10)
                                                     .background(ShaoxingTheme.paleGreen, in: RoundedRectangle(cornerRadius: 9))
                                             }.buttonStyle(.plain)
@@ -434,12 +437,12 @@ private struct SearchPage: View {
                         Surface {
                             VStack(alignment: .leading, spacing: 12) {
                                 HStack {
-                                    Label("附近站点", systemImage: "mappin.circle").font(.headline)
+                                    Label("附近站点", systemImage: "mappin.circle").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
                                     Spacer()
-                                    Button("重新定位") { location.locate(); nearbyNonce += 1 }.font(.subheadline)
+                                    Button("重新定位") { location.locate(); nearbyNonce += 1 }.font(.system(size: ShaoxingTheme.TypeSize.subheadline))
                                 }
                                 if nearby.isEmpty {
-                                    Text(nearbyState).font(.subheadline).foregroundStyle(muted)
+                                    Text(nearbyState).font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(muted)
                                 }
                                 ForEach(Array(nearby.enumerated()), id: \.offset) { _, stop in
                                     if let physical = stop.physicalStId, !physical.isEmpty {
@@ -448,13 +451,13 @@ private struct SearchPage: View {
                                                 Image(systemName: "bus.fill").foregroundStyle(ShaoxingTheme.green)
                                                 Text(stop.sn).foregroundStyle(ink)
                                                 Spacer()
-                                                if let distance = stop.distance { Text("约 \(Int(distance)) 米").font(.subheadline).foregroundStyle(muted) }
-                                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(muted)
+                                                if let distance = stop.distance { Text("约 \(Int(distance)) 米").font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(muted) }
+                                                Image(systemName: "chevron.right").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
                                             }.padding(.vertical, 6)
                                         }.buttonStyle(.plain)
                                     }
                                 }
-                                Text("附近距离根据近似位置计算").font(.caption2).foregroundStyle(muted)
+                                Text("附近距离根据近似位置计算").font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(muted)
                             }
                         }
                     } else {
@@ -506,8 +509,8 @@ private struct SearchPage: View {
             HStack(spacing: 8) {
                 Image(systemName: symbol).font(.system(size: 24, weight: .semibold)).foregroundStyle(tint)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.headline).foregroundStyle(ink)
-                    Text(subtitle).font(.caption2).foregroundStyle(ink)
+                    Text(title).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundStyle(ink)
+                    Text(subtitle).font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(ink)
                 }
                 Spacer(minLength: 0)
             }.padding(12).frame(maxWidth: .infinity)
@@ -525,10 +528,10 @@ private struct SearchPage: View {
             if mode != 2 && !lines.isEmpty {
                 Surface {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("公交线路").font(.headline)
+                        Text("公交线路").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
                         ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                             VStack(alignment: .leading, spacing: 7) {
-                                Text(line.name).font(.system(size: 20, weight: .bold)).foregroundStyle(ink)
+                                Text(line.name).font(.system(size: ShaoxingTheme.TypeSize.resultTitle, weight: .bold)).foregroundStyle(ink)
                                 if let directions = line.directions, !directions.isEmpty {
                                     ForEach(directions, id: \.lineId) { d in
                                         NavigationLink(value: Destination.route(lineID: d.lineId, label: line.name, stationID: nil, order: nil)) {
@@ -552,7 +555,7 @@ private struct SearchPage: View {
             if mode != 1 && !stops.isEmpty {
                 Surface {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("公交站点").font(.headline)
+                        Text("公交站点").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
                         ForEach(Array(stops.enumerated()), id: \.offset) { _, stop in
                             if let physical = stop.physicalStId, !physical.isEmpty {
                                 NavigationLink(value: Destination.stop(name: stop.sn, physicalID: physical, namesakeID: stop.namesakeStId)) {
@@ -597,16 +600,16 @@ private struct FollowPage: View {
                         Surface {
                             HStack(spacing: 12) {
                                 Text(presentationRouteName(LiveSampleStore.name(id)))
-                                    .font(ShaoxingTheme.serif(24, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
+                                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.route, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
                                 if let route = live.routes.first(where: { $0.id == id }), let d = route.directions.first {
                                     NavigationLink(value: Destination.route(lineID: d.id, label: route.name, stationID: nil, order: nil)) {
                                         VStack(alignment: .leading) {
-                                            ForEach(route.directions) { dir in Text("往 " + dir.destination).font(.caption).foregroundStyle(ink) }
+                                            ForEach(route.directions) { dir in Text("往 " + dir.destination).font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(ink) }
                                         }
                                     }.buttonStyle(.plain)
                                 }
                                 Spacer()
-                                Button("取消关注") { toggle(id) }.font(.subheadline).buttonStyle(.bordered)
+                                Button("取消关注") { toggle(id) }.font(.system(size: ShaoxingTheme.TypeSize.subheadline)).buttonStyle(.bordered)
                             }
                         }
                     }
@@ -666,7 +669,7 @@ private struct StopPlatformCard: View {
     var body: some View {
         Surface {
             VStack(alignment: .leading, spacing: 10) {
-                Label(platform.sn, systemImage: "mappin.circle").font(.headline)
+                Label(platform.sn, systemImage: "mappin.circle").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
                 ForEach(lines.indices, id: \.self) { index in
                     StopLineLink(line: lines[index], platformID: platform.sId)
                 }
@@ -693,7 +696,7 @@ private struct StopLineLink: View {
     var body: some View {
         NavigationLink(value: target) {
             HStack {
-                Text(verbatim: line.name).font(.headline).foregroundColor(ink)
+                Text(verbatim: line.name).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundColor(ink)
                 Text(verbatim: destinationText).foregroundColor(orange)
                 Spacer()
                 Image(systemName: "chevron.right").foregroundColor(muted)
@@ -794,16 +797,16 @@ private struct DetailPage: View {
                     HStack(spacing: 5) {
                         Image(systemName: "mappin.and.ellipse").foregroundStyle(ShaoxingTheme.green)
                         Text("乘车站：" + (stop?.sn ?? "未匹配，请选择站点"))
-                            .font(.subheadline).foregroundStyle(ink)
+                            .font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(ink)
                         Spacer(minLength: 0)
                     }
-                    Text("首末班为始发时刻").font(.caption2).foregroundStyle(muted)
+                    Text("首末班为始发时刻").font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(muted)
                 }.padding(.horizontal, ShaoxingTheme.Space.listInset)
                 HStack(spacing: 5) {
                     ForEach(route.directions) { dir in
                         Button { lineID = dir.id } label: {
                             Text("往 " + dir.displayDestination(routeName: route.name))
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.system(size: ShaoxingTheme.TypeSize.directionButton, weight: .semibold))
                                 .lineLimit(2).minimumScaleFactor(0.8)
                                 .foregroundStyle(lineID == dir.id ? orange : ink)
                                 .frame(maxWidth: .infinity, minHeight: 42)
@@ -813,13 +816,13 @@ private struct DetailPage: View {
                 }.padding(4).background(.white, in: Capsule()).padding(.horizontal, 8)
                 VStack(spacing: 0) {
                     HStack {
-                        Text("线路站点").font(.headline)
-                        Text("（共 \(d.stations.count) 站）").font(.subheadline)
+                        Text("线路站点").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
+                        Text("（共 \(d.stations.count) 站）").font(.system(size: ShaoxingTheme.TypeSize.subheadline))
                         Spacer(minLength: 4)
-                        Button { mapVisible = true } label: { Label("线路地图", systemImage: "map").font(.subheadline) }
+                        Button { mapVisible = true } label: { Label("线路地图", systemImage: "map").font(.system(size: ShaoxingTheme.TypeSize.subheadline)) }
                     }.padding(14)
                     Text("点击站点查看到站预测 · 公交图标为接口返回位置")
-                        .font(.caption2).foregroundStyle(muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14)
+                        .font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14)
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 0) {
@@ -832,7 +835,7 @@ private struct DetailPage: View {
                                                 Circle().fill(selected ? orange : .white).frame(width: 12, height: 12)
                                                     .overlay { Circle().stroke(selected ? orange : muted, lineWidth: 2) }
                                             }.frame(width: 23, height: 44)
-                                            Text(station.sn).font(.system(size: 16, weight: selected ? .bold : .regular))
+                                            Text(station.sn).font(.system(size: ShaoxingTheme.TypeSize.stationRow, weight: selected ? .bold : .regular))
                                                 .foregroundStyle(selected ? orange : ink)
                                             Spacer(minLength: 2)
                                             if positions.contains(station.order) {
@@ -894,7 +897,7 @@ private struct DetailPage: View {
         Button(action: action) {
             VStack(spacing: 4) {
                 Image(systemName: icon).font(.system(size: 21, weight: .medium))
-                Text(title).font(.caption)
+                Text(title).font(.system(size: ShaoxingTheme.TypeSize.caption))
             }.foregroundStyle(ink).frame(maxWidth: .infinity, minHeight: 44)
         }.buttonStyle(.plain)
     }
@@ -946,7 +949,7 @@ private struct StationMap: View {
             }
             .safeAreaInset(edge: .bottom) {
                 Text("显示接口站点坐标，不代表实际行驶轨迹")
-                    .font(.caption).padding(10).frame(maxWidth: .infinity).background(.regularMaterial)
+                    .font(.system(size: ShaoxingTheme.TypeSize.caption)).padding(10).frame(maxWidth: .infinity).background(.regularMaterial)
             }
             .navigationTitle("线路站点地图").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("关闭") { dismiss() } } }
@@ -964,15 +967,15 @@ private struct CityDirectoryPage: View {
         List {
             Section {
                 Text("已缓存 \(live.directory.count) 条接口返回线路；全市覆盖率尚未核实。其他线路请在查询页在线搜索。")
-                    .font(.caption).foregroundStyle(muted)
+                    .font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
             }
             ForEach(filtered) { line in
                 NavigationLink(value: Destination.route(lineID: line.lineId, label: line.name, stationID: nil, order: nil)) {
                     HStack {
-                        Text(line.name).font(.headline).foregroundStyle(routeColor(line.name))
+                        Text(line.name).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundStyle(routeColor(line.name))
                         Spacer()
                         if let d = line.directions?.first {
-                            Text(d.startSn + " — " + d.endSn).font(.caption).foregroundStyle(muted)
+                            Text(d.startSn + " — " + d.endSn).font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
                         }
                     }
                 }

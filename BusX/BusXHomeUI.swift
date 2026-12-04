@@ -43,19 +43,27 @@ enum ShaoxingTheme {
         static let borderWidth: CGFloat = 1
     }
     enum TypeSize {
-        static let brand: CGFloat = 32
+        static let brand: CGFloat = 34
         static let brandTracking: CGFloat = 4
-        static let seal: CGFloat = 10
-        static let station: CGFloat = 15
-        static let caption: CGFloat = 12
-        static let route: CGFloat = 24
-        static let destination: CGFloat = 14
-        static let fare: CGFloat = 12
-        static let minutes: CGFloat = 38
-        static let unit: CGFloat = 12
-        static let schedule: CGFloat = 12
+        static let seal: CGFloat = 11
+        static let station: CGFloat = 17
+        static let caption: CGFloat = 14
+        static let route: CGFloat = 26
+        static let destination: CGFloat = 16
+        static let fare: CGFloat = 14
+        static let minutes: CGFloat = 40
+        static let unit: CGFloat = 14
+        static let schedule: CGFloat = 14
         static let tabIcon: CGFloat = 20
-        static let tabLabel: CGFloat = 11
+        static let tabLabel: CGFloat = 13
+        // Shared readable text sizes for secondary screens.
+        static let body: CGFloat = 19
+        static let headline: CGFloat = 19
+        static let subheadline: CGFloat = 17
+        static let footnote: CGFloat = 13
+        static let directionButton: CGFloat = 15
+        static let resultTitle: CGFloat = 22
+        static let stationRow: CGFloat = 18
     }
     static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         // Use only installed/bundled fonts. No runtime font downloads.
@@ -411,7 +419,7 @@ struct ShaoxingHomeView: View {
                                 Image(systemName: "bus").font(.system(size: 28))
                                 Text(emptyStatus).multilineTextAlignment(.center)
                                 Button("重新定位并刷新", action: onRetry)
-                                    .font(.system(size: 14, weight: .semibold))
+                                    .font(.system(size: ShaoxingTheme.TypeSize.destination, weight: .semibold))
                             }
                             .foregroundStyle(ShaoxingTheme.secondary)
                             .frame(maxWidth: .infinity)
