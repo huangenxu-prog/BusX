@@ -99,7 +99,9 @@ struct OfficialTransitAPI {
         let decoded = unwrap(value)
         if let text = decoded as? String {
             let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard s.range(of: "^[A-Za-z0-9+/=_-]{16,512}$", options: .regularExpression) != nil else { return nil }
+            // Match the independently successful browser test's signature handling.
+            guard !s.isEmpty, s.count < 4096,
+                  s.rangeOfCharacter(from: CharacterSet(charactersIn: "<>\r\n")) == nil else { return nil }
             return s
         }
         guard let dict = decoded as? [String: Any] else { return nil }

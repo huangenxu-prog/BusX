@@ -5,7 +5,17 @@ import UIKit
 
 @main
 struct BusXApp: App {
-    var body: some Scene { WindowGroup { RootView() } }
+    @State private var officialMode = true
+
+    var body: some Scene {
+        WindowGroup {
+            if officialMode {
+                OfficialTransitTrialView(onReturn: { officialMode = false })
+            } else {
+                RootView()
+            }
+        }
+    }
 }
 
 struct Direction: Identifiable, Hashable {
@@ -359,7 +369,6 @@ private struct SearchPage: View {
     @State private var nearby: [TransitAPI.NearbyStop] = []
     @State private var nearbyState = "定位后查询附近站点"
     @State private var nearbyNonce = 0
-    @State private var officialTestVisible = false
     @FocusState private var focused: Bool
 
     private var keyword: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -395,17 +404,6 @@ private struct SearchPage: View {
                         searchMode(2, title: "查站点", subtitle: "途经线路、到站", symbol: "mappin.and.ellipse", tint: ShaoxingTheme.green)
                     }
                     if keyword.isEmpty {
-                        Surface {
-                            Button { officialTestVisible = true } label: {
-                                HStack {
-                                    Label("绍兴官方数据测试", systemImage: "network")
-                                        .font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
-                                        .foregroundStyle(ink)
-                                    Spacer()
-                                    Image(systemName: "chevron.right").foregroundStyle(muted)
-                                }
-                            }.buttonStyle(.plain)
-                        }
                         if !history.isEmpty {
                             Surface {
                                 VStack(alignment: .leading, spacing: 12) {
@@ -486,7 +484,6 @@ private struct SearchPage: View {
         }
         .background { HomeCanvas().ignoresSafeArea() }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(isPresented: $officialTestVisible) { OfficialTransitTestView() }
         .task(id: "\(active)-\(keyword)") {
             guard active, !keyword.isEmpty else { return }
             let term = keyword
