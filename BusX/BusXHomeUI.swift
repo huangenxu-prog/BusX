@@ -51,8 +51,8 @@ enum ShaoxingTheme {
         static let route: CGFloat = 26
         static let destination: CGFloat = 16
         static let fare: CGFloat = 14
-        static let minutes: CGFloat = 40
-        static let unit: CGFloat = 14
+        static let minutes: CGFloat = 38
+        static let unit: CGFloat = 12
         static let schedule: CGFloat = 14
         static let tabIcon: CGFloat = 20
         static let tabLabel: CGFloat = 13
@@ -64,6 +64,10 @@ enum ShaoxingTheme {
         static let directionButton: CGFloat = 15
         static let resultTitle: CGFloat = 22
         static let stationRow: CGFloat = 18
+        // Keep the previously approved sizes of these display elements.
+        static let routeRemark: CGFloat = 12
+        static let frequentRoute: CGFloat = 16
+        static let followedRoute: CGFloat = 24
     }
     static func serif(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
         // Use only installed/bundled fonts. No runtime font downloads.
@@ -247,7 +251,7 @@ struct RouteCardView: View {
 
     private func remarkTag(_ text: String) -> some View {
         Text(verbatim: text)
-            .font(.system(size: ShaoxingTheme.TypeSize.caption))
+            .font(.system(size: ShaoxingTheme.TypeSize.routeRemark))
             .foregroundStyle(ShaoxingTheme.secondary)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 9)

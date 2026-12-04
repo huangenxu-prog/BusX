@@ -423,7 +423,7 @@ private struct SearchPage: View {
                                     ForEach(live.routes.filter { followed.contains($0.id) }) { route in
                                         if let direction = route.directions.first {
                                             NavigationLink(value: Destination.route(lineID: direction.id, label: route.name, stationID: nil, order: nil)) {
-                                                Text(presentationRouteName(route.name)).font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.stationRow, weight: .bold))
+                                                Text(presentationRouteName(route.name)).font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.frequentRoute, weight: .bold))
                                                     .multilineTextAlignment(.center)
                                                     .fixedSize(horizontal: false, vertical: true)
                                                     .foregroundStyle(ShaoxingTheme.green).frame(maxWidth: .infinity).padding(.vertical, 10)
@@ -600,7 +600,7 @@ private struct FollowPage: View {
                         Surface {
                             HStack(spacing: 12) {
                                 Text(presentationRouteName(LiveSampleStore.name(id)))
-                                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.route, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
+                                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.followedRoute, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
                                 if let route = live.routes.first(where: { $0.id == id }), let d = route.directions.first {
                                     NavigationLink(value: Destination.route(lineID: d.id, label: route.name, stationID: nil, order: nil)) {
                                         VStack(alignment: .leading) {
