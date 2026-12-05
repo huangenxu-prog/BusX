@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
     <key>endpoint</key>
-    <string>https://ts-api.tundrey.com</string>
+    <string>https://8.153.96.190/transit/</string>
     <key>fusion_endpoint</key>
     <string></string>
     <key>purpose</key>
-    <string>Legacy realtime endpoint comparison build; fusion service remains deployed.</string>
+    <string>Operator-hosted Chelaile-only service. No official or fusion data requests.</string>
 </dict>
 </plist>
