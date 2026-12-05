@@ -679,7 +679,12 @@ private struct RouteLoader: View {
         .task(id: retry) {
             failure = false
             do { key = try await live.loadRoute(lineID: lineID, label: label) }
-            catch { if !Task.isCancelled { failure = true } }
+            catch {
+                if !Task.isCancelled {
+                    NSLog("BusX route load failed [%@]: %@", lineID, String(describing: error))
+                    failure = true
+                }
+            }
         }
     }
 }

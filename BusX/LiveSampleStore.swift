@@ -126,14 +126,17 @@ final class LiveSampleStore: ObservableObject {
         var pair = [forward]
         if let reverse = forward.reverseDirection?.lineId, reverse != forward.line?.lineId {
             try await Task.sleep(nanoseconds: 400_000_000)
-            if !api.fusionMode {
+            do {
                 let other = try await api.detail(lineID: reverse)
                 try Task.checkCancellation()
-                pair.append(other)
-            } else if let other = try? await api.detail(lineID: reverse) {
+                if !api.fusionMode || other.line?.catalogId == forward.line?.catalogId {
+                    pair.append(other)
+                }
+            } catch {
                 try Task.checkCancellation()
-                if other.line?.catalogId == forward.line?.catalogId { pair.append(other) }
-            } else { try Task.checkCancellation() }
+                // A missing reverse direction must not invalidate a verified forward route.
+                NSLog("BusX reverse direction unavailable: %@", String(describing: error))
+            }
         }
         return pair
     }
@@ -161,10 +164,12 @@ final class LiveSampleStore: ObservableObject {
                 Self.normalized(label) + "|" + first
         }
         // Retain previously loaded directions in the same route group.
-        let prior = fusionMode ? (catalog[key] ?? []).filter { old in
+        let prior = (catalog[key] ?? []).filter { old in
             guard let id = old.line?.lineId else { return false }
-            return !ids.contains(id) && old.line?.catalogId == pair.first?.line?.catalogId
-        } : []
+            return !ids.contains(id) && (fusionMode
+                ? old.line?.catalogId == pair.first?.line?.catalogId
+                : id == pair.first?.reverseDirection?.lineId)
+        }
         record(pair + prior, key: key)
         return key
     }
