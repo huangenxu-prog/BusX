@@ -31,8 +31,16 @@ jobs:
             test -s "BusX/$name.png"
             sips -g pixelWidth -g pixelHeight "BusX/$name.png"
           done
-          unzip -p "$zip" HomepageAssets/AppIcon-1024.png > BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-          test "$(shasum -a 256 BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png | cut -d ' ' -f 1)" = 1a33a56fc027f3f26dbf65c79c91db19cb93dd51278628d577bdd7eea8e9d7f7
+          icon=BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          if [ -f Design/IMG_4468.png ]; then
+            test "$(shasum -a 256 Design/IMG_4468.png | cut -d ' ' -f 1)" = dac6c2f21aaa51b42ff967b09b1bf1659be60c3a79f10fbccaffe73b019cee4e
+            cp Design/IMG_4468.png "$icon"
+            cmp Design/IMG_4468.png "$icon"
+            echo "Verified exact user-approved replacement icon"
+          else
+            unzip -p "$zip" HomepageAssets/AppIcon-1024.png > "$icon"
+            test "$(shasum -a 256 "$icon" | cut -d ' ' -f 1)" = 1a33a56fc027f3f26dbf65c79c91db19cb93dd51278628d577bdd7eea8e9d7f7
+          fi
       - name: Prepare approved AppIcon
         run: |
           icon=BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png
