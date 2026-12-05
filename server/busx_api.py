@@ -5,10 +5,12 @@ import json
 import sqlite3
 import math
 from contextlib import closing
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote
 from busx_fusion import distance
+from busx_live import LiveCache
+import threading
 
 def rows(c, sql, args=()):
     return [dict(r) for r in c.execute(sql,args)]
@@ -23,7 +25,7 @@ def search_term(q):
     if len(v)>100: raise ValueError("q")
     return "%"+v.replace("!","!!").replace("%","!%").replace("_","!_")+"%"
 
-def dispatch(c,path,q):
+def dispatch(c,path,q,live_cache=None):
     limit=integer(q,"limit",50,1,100)
     offset=integer(q,"offset",0,0,100000)
     if path=="/v1/health":
@@ -59,6 +61,31 @@ def dispatch(c,path,q):
         if not items: return 404,{"error":"not_found"}
         return 200,{"line":items[0],"segments":rows(c,"""SELECT id,official_id,start_name,end_name,status
             FROM busx_segments WHERE line_id=? ORDER BY id""",(lid,))}
+    if len(parts)==4 and parts[:2]==["v1","segments"] and parts[3]=="live":
+        sid=parts[2]
+        if not c.execute("SELECT 1 FROM busx_segments WHERE id=?",(sid,)).fetchone():
+            return 404,{"error":"not_found"}
+        unavailable={"status":"not_verified","vehicles":None,"arrivals":None}
+        if live_cache is None:
+            return 200,unavailable
+        # Require explicit verified mapping in both directions; candidates never qualify.
+        mappings=rows(c,"""SELECT source_id FROM busx_source_mapping
+            WHERE entity_type='segment' AND busx_id=? AND source='chelaile'
+            AND status='verified'""",(sid,))
+        if len(mappings)!=1: return 200,unavailable
+        source=mappings[0]["source_id"]
+        if c.execute("""SELECT COUNT(*) FROM busx_source_mapping WHERE entity_type='segment'
+            AND source='chelaile' AND source_id=? AND status='verified'""",(source,)).fetchone()[0]!=1:
+            return 200,unavailable
+        record=c.execute("""SELECT payload FROM verified_routes WHERE realtime_line_id=?
+            AND status='verified'""",(source,)).fetchone()
+        if not record: return 200,unavailable
+        d=json.loads(record[0])
+        if str(d["line"]["lineId"])!=source: return 200,unavailable
+        expected=[(str(s["order"]),str(s["sId"])) for s in d["stations"] if str(s["order"])!="999"]
+        if len(expected)<2 or [x[0] for x in expected]!=[str(i) for i in range(1,len(expected)+1)]:
+            return 200,unavailable
+        return 200,live_cache.get(source,expected)
     if len(parts)==3 and parts[:2]==["v1","segments"]:
         sid=parts[2]
         items=rows(c,"""SELECT id,official_id,line_id,start_name,end_name,status
@@ -90,7 +117,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db",default="/opt/busx-fusion/busx_staging.sqlite3")
     p.add_argument("--port",type=int,default=8788)
+    p.add_argument("--enable-live",action="store_true",help="enable verified directions only")
     args=p.parse_args()
+    live_cache=LiveCache() if args.enable_live else None
     with closing(open_db(args.db)) as c:
         dispatch(c,"/v1/health",{})
     class Handler(BaseHTTPRequestHandler):
@@ -99,7 +128,7 @@ def main():
                 u=urlsplit(self.path)
                 if len(self.path)>4096: raise ValueError("request length")
                 with closing(open_db(args.db)) as c:
-                    code,data=dispatch(c,unquote(u.path),parse_qs(u.query,max_num_fields=20))
+                    code,data=dispatch(c,unquote(u.path),parse_qs(u.query,max_num_fields=20),live_cache)
             except (ValueError,KeyError,OverflowError):
                 code,data=400,{"error":"invalid_request"}
             except sqlite3.Error:
@@ -111,7 +140,27 @@ def main():
             self.send_header("Cache-Control","no-store")
             self.end_headers()
             self.wfile.write(body)
-    HTTPServer(("127.0.0.1",args.port),Handler).serve_forever()
+    class BoundedServer(ThreadingHTTPServer):
+        daemon_threads=True
+        def __init__(self,*args):
+            self.slots=threading.BoundedSemaphore(8)
+            super().__init__(*args)
+        def process_request(self,request,address):
+            if not self.slots.acquire(blocking=False):
+                self.shutdown_request(request)
+                return
+            try:
+                super().process_request(request,address)
+            except BaseException:
+                self.slots.release()
+                raise
+        def process_request_thread(self,request,address):
+            try:
+                request.settimeout(10)
+                super().process_request_thread(request,address)
+            finally:
+                self.slots.release()
+    BoundedServer(("127.0.0.1",args.port),Handler).serve_forever()
 
 if __name__=="__main__":
     main()
