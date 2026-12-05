@@ -6,7 +6,9 @@ import json
 import sqlite3
 from pathlib import Path
 from contextlib import closing
-from busx_fusion import reconcile
+from busx_fusion import approval_matches
+from busx_mapping_review import plan
+from busx_arrivals import resolve_target
 
 def approve_stop(c,source,segment,position,official_stop,source_stop,apply=False):
     c.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
@@ -15,29 +17,35 @@ def approve_stop(c,source,segment,position,official_stop,source_stop,apply=False
             AND busx_id=? AND source='chelaile' AND source_id=? AND status='verified'""",(segment,source)).fetchone()
         if not mapping or not c.execute("SELECT 1 FROM verified_routes WHERE realtime_line_id=? AND status='verified'",(source,)).fetchone():
             raise ValueError("route not approved")
-        routes=list(reconcile(c))
-        candidates=[r for r in routes if r["source_id"]==source and r.get("candidate_segment_id")==segment]
+        candidates=[r for r in plan(c)["directions"] if r["source_id"]==source and r["segment_id"]==segment and r["status"]=="existing_mapping"]
         if len(candidates)!=1: raise ValueError("route changed")
-        m=next(m for m in candidates[0]["matches"] if m["segment_id"]==segment)
+        positions=[{k:v for k,v in x.items() if k!="review_status"} for x in candidates[0]["positions"]]
         approval=json.loads(mapping[0])
-        if approval.get("scope")!="vehicle_direction_only" or approval.get("positions")!=m["positions"]:
+        if not approval_matches(approval,positions):
             raise ValueError("approval changed")
-        p=next((x for x in m["positions"] if x["order"]==position),None)
+        selected=next((x for x in candidates[0]["positions"] if x["order"]==position),None)
+        if not selected or selected["review_status"] not in ("review_candidate","existing_mapping"):
+            raise ValueError("physical identity review failed")
+        p={k:v for k,v in selected.items() if k!="review_status"}
+        physical=p["physical_station_id"]
+        if not physical: raise ValueError("missing physical identity")
         if not p or p["busx_station_id"]!=official_stop or p["source_station_id"]!=source_stop or p["coordinate_status"]!="within_30m":
             raise ValueError("stop identity or coordinate review failed")
         actual=c.execute("SELECT station_id FROM busx_route_stops WHERE segment_id=? AND position=?",(segment,position)).fetchone()
         if not actual or actual[0]!=official_stop: raise ValueError("static stop changed")
-        if c.execute("""SELECT 1 FROM busx_source_mapping WHERE entity_type='station' AND source='chelaile'
+        if c.execute("""SELECT 1 FROM busx_source_mapping WHERE entity_type='station_physical' AND source='chelaile'
             AND status='verified' AND ((busx_id=? AND source_id<>?) OR (source_id=? AND busx_id<>?))""",
-            (official_stop,source_stop,source_stop,official_stop)).fetchone():
+            (official_stop,physical,physical,official_stop)).fetchone():
             raise ValueError("conflicting stop mapping")
         report={"segment_id":segment,"source_id":source,"position":position,"stop":p,"applied":apply}
         if apply:
-            c.execute("""INSERT INTO busx_source_mapping VALUES('station',?,'chelaile',?,'verified',?)
+            c.execute("""INSERT INTO busx_source_mapping VALUES('station_physical',?,'chelaile',?,'verified',?)
                 ON CONFLICT(entity_type,busx_id,source,source_id) DO UPDATE SET status='verified',payload=excluded.payload""",
-                (official_stop,source_stop,json.dumps(report,ensure_ascii=False)))
+                (official_stop,physical,json.dumps(report,ensure_ascii=False)))
             if c.execute("SELECT 1 FROM sqlite_master WHERE name='busx_stop_recheck'").fetchone():
                 c.execute("DELETE FROM busx_stop_recheck WHERE source_id=? AND position=?",(source,position))
+            if resolve_target(c,segment,position) is None:
+                raise ValueError("arrival target validation failed")
             c.commit()
         else: c.rollback()
         return report
