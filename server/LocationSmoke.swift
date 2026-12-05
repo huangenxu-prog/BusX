@@ -71,6 +71,18 @@ struct LocationSmoke {
         let grouped = Dictionary(grouping: rows) { StationBoardEntry.groupKey($0, directory: []) }
         precondition(grouped.count == 2)
         precondition(grouped.values.allSatisfy { $0.count == 1 })
+        let anchor = TransitAPI.NearbyStop(sId: "a", sn: "同名站", distance: 8, isSubway: false,
+            physicalStId: "p", namesakeStId: "n", lines: nil)
+        let paired = try decoder.decode(TransitAPI.StopDetail.self, from: Data("""
+        {"stations":[
+          {"sId":"a","sn":"同名站","lat":30.0,"lng":120.0,"lines":[{"lineId":"r1","name":"60","startSn":"甲","endSn":"乙","targetOrder":3}]},
+          {"sId":"c","sn":"同名站","lat":30.00015,"lng":120.0001,"lines":[{"lineId":"r2","name":"60","startSn":"乙","endSn":"甲","targetOrder":17}]}
+        ]}
+        """.utf8))
+        let choices = StationBoardStore.expandedPlatforms(paired, anchor: anchor, location: point)
+        precondition(choices.count == 2 && Set(choices.map { $0.sId }) == Set(["a","c"]))
+        precondition(StationBoardStore.hasReverseEvidence(choices[0], choices[1]))
+        precondition(!StationBoardStore.hasReverseEvidence(choices[0], choices[0]))
         print("PASS: station board includes unfollowed lines and groups only returned directions")
         print("PASS: opposite directions with different stop names/IDs, far location rejection, inaccurate fix rejection, line and stop decoding, fare, bus order (synthetic fixtures)")
     }

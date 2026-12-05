@@ -243,7 +243,7 @@ private struct HomeView: View {
                             board.select(stop.id); choosingStation = false
                         } label: {
                             HStack {
-                                Text(board.isOpposite(stop) ? stop.sn + "（对面车站）" : stop.sn).foregroundStyle(ink)
+                                Text(board.isOpposite(stop) ? stop.sn + "（对面车站）" : (stop.sn == board.stationTitle && stop.id != board.selectedID ? stop.sn + "（其他站台）" : stop.sn)).foregroundStyle(ink)
                                 Spacer()
                                 if let distance = stop.distance, distance.isFinite {
                                     Text("约 \(Int(distance)) 米").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
