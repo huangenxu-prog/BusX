@@ -31,8 +31,8 @@ def fixture():
     for i,oid,name in [(1,"101","甲"),(2,"102","乙")]:
         c.execute("INSERT INTO official_relations VALUES(?,?)",("10",json.dumps({"station_number":i,"station_id":oid,"station_name":name})))
     data={"line":{"lineId":SOURCE,"name":"地铁专线D1001","stationsNum":2,"startSn":"甲","endSn":"乙"},
-          "stations":[{"order":1,"sId":"a","sn":"甲","wgsLat":29.9,"wgsLng":120.6},
-                      {"order":2,"sId":"b","sn":"乙","wgsLat":29.92,"wgsLng":120.6}]}
+          "stations":[{"order":1,"sId":"a","physicalStId":"physical-a","sn":"甲","wgsLat":29.9,"wgsLng":120.6},
+                      {"order":2,"sId":"b","physicalStId":"physical-b","sn":"乙","wgsLat":29.92,"wgsLng":120.6}]}
     c.execute("INSERT INTO verified_routes VALUES(?,2,'pending_validation',?)",(SOURCE,json.dumps(data)))
     c.commit()
     return c
@@ -94,7 +94,7 @@ class ArrivalTests(unittest.TestCase):
         self.assertIsNone(parse_arrivals(resolve_target(self.c,SEG,1),d,1000)["arrivals"])
     def test_conflicting_stop(self):
         approve(self.c,SOURCE,SEG,True)
-        self.c.execute("INSERT INTO busx_source_mapping VALUES('station','other','chelaile','a','verified',NULL)")
+        self.c.execute("INSERT INTO busx_source_mapping VALUES('station_physical','other','chelaile','physical-a','verified',NULL)")
         self.c.commit()
         with self.assertRaises(ValueError):
             approve_stop(self.c,SOURCE,SEG,1,A,"a",True)
