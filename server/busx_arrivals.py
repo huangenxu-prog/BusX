@@ -10,6 +10,7 @@ from collections import OrderedDict
 import urllib.request
 import urllib.parse
 from busx_detail import norm
+from busx_fusion import physical_id, point
 
 def resolve_target(c, segment, position):
     records=c.execute("""SELECT source_id,payload FROM busx_source_mapping
@@ -32,16 +33,6 @@ def resolve_target(c, segment, position):
     p=positions[0]
     # Coordinate proximity alone does not establish a physically verified stop.
     if p.get("coordinate_status")!="within_30m": return None
-    verified=c.execute("""SELECT COUNT(*) FROM busx_source_mapping
-        WHERE entity_type='station' AND busx_id=? AND source='chelaile'
-        AND source_id=? AND status='verified'""",(p["busx_station_id"],p["source_station_id"])).fetchone()[0]
-    if c.execute("""SELECT COUNT(*) FROM busx_source_mapping WHERE entity_type='station'
-            AND busx_id=? AND source='chelaile' AND status='verified'""",(p["busx_station_id"],)).fetchone()[0]!=1:
-        return None
-    if verified!=1: return None
-    if c.execute("""SELECT COUNT(*) FROM busx_source_mapping
-        WHERE entity_type='station' AND source='chelaile' AND source_id=?
-        AND status='verified'""",(p["source_station_id"],)).fetchone()[0]!=1: return None
     route=json.loads(snapshot[0])
     if str(route["line"]["lineId"])!=source: return None
     expected=[(str(s["order"]),str(s["sId"])) for s in route["stations"] if str(s["order"])!="999"]
@@ -59,6 +50,25 @@ def resolve_target(c, segment, position):
     if current_coordinate!=p.get("official_coordinate"): return None
     by_order=[s for s in route["stations"] if str(s["order"])==str(position)]
     if len(by_order)!=1 or norm(by_order[0].get("sn"))!=norm(master[0][3]): return None
+    physical=physical_id(by_order[0])
+    if "physical_station_id" in p and (not physical or physical!=p["physical_station_id"]): return None
+    actual_source=point(by_order[0],"wgsLat","wgsLng")
+    if not actual_source or list(actual_source)!=p.get("source_coordinate"): return None
+    # New approvals use physicalStId; sId is retained only for the request.
+    # Legacy approvals remain readable, but only where no new physical mapping
+    # has superseded or conflicted with the original identity.
+    a,b=p["busx_station_id"],physical
+    def mapped(kind, source_id):
+        if not source_id: return False
+        rows=c.execute("""SELECT busx_id,source_id FROM busx_source_mapping
+            WHERE entity_type=? AND source='chelaile' AND status='verified'
+            AND (busx_id=? OR source_id=?)""",(kind,a,source_id)).fetchall()
+        return len(rows)==1 and tuple(rows[0])==(a,source_id)
+    if not mapped("station_physical",b):
+        if "physical_station_id" in p: return None
+        if c.execute("""SELECT 1 FROM busx_source_mapping WHERE entity_type='station_physical'
+            AND source='chelaile' AND status='verified' AND (busx_id=? OR source_id=?)""",(a,b)).fetchone(): return None
+        if not mapped("station",p["source_station_id"]): return None
     if not p.get("source_coordinate"): return None
     lat,lon=p["source_coordinate"]
     if not (29<=lat<=31 and 119<=lon<=122): return None
