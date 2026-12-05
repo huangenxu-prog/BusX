@@ -9,6 +9,7 @@ class MetadataTests(unittest.TestCase):
     def setUp(self):
         self.c=catalog()
         self.addCleanup(self.c.close)
+        self.c.execute("ALTER TABLE busx_lines ADD COLUMN status TEXT DEFAULT 'candidate'")
         self.c.execute("UPDATE busx_segments SET start_name='甲',end_name='乙'")
         self.c.execute("CREATE TABLE official_lines(segment_id TEXT,payload TEXT)")
         self.c.commit()
