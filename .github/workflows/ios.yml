@@ -3,6 +3,12 @@ on:
   push:
     branches: [main, integration/shaoxing-data]
   workflow_dispatch:
+    inputs:
+      package_ipa:
+        description: 'Package an unsigned IPA after compilation'
+        type: boolean
+        required: true
+        default: true
 permissions:
   contents: read
 jobs:
@@ -44,6 +50,13 @@ jobs:
           sed -n '/^struct Direction:/,/^private let ink /p' BusX/BusXApp.swift | sed '$d' > /tmp/BusXModels.swift
           swiftc -parse-as-library BusX/TransitAPI.swift BusX/TransitStaticCache.swift BusX/LiveSampleStore.swift BusX/StationBoardStore.swift /tmp/BusXModels.swift server/LocationSmoke.swift -o /tmp/busx-location-test
           /tmp/busx-location-test
+      - name: Test BusX fusion adapter
+        if: github.ref_name == 'integration/shaoxing-data'
+        shell: bash
+        run: |
+          set -euo pipefail
+          swiftc -parse-as-library BusX/TransitAPI.swift BusX/TransitStaticCache.swift server/FusionAPISmoke.swift -o /tmp/busx-fusion-test
+          /tmp/busx-fusion-test
       - name: Test official gateway decoding
         shell: bash
         run: |
@@ -81,12 +94,14 @@ jobs:
           done
           /usr/libexec/PlistBuddy -c 'Print :endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
       - name: Package unsigned IPA
+        if: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[compile-only]')) || (github.event_name == 'workflow_dispatch' && inputs.package_ipa) }}
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/BusX.app Payload/
           test -f Payload/BusX.app/BusX
           zip -qry BusX.ipa Payload
       - name: Upload IPA
+        if: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[compile-only]')) || (github.event_name == 'workflow_dispatch' && inputs.package_ipa) }}
         uses: actions/upload-artifact@v4
         with:
           name: BusX-unsigned
