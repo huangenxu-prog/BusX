@@ -30,7 +30,8 @@ def audit(path):
             ("/v1/stops/nearby",{"lat":["29.899761"],"lng":["120.627013"]}),
             ("/v1/segments/202617301149",{}),
             ("/v1/stations/20261607121472/routes",{}),
-            ("/v1/segments/202617301149/live",{})
+            ("/v1/segments/202617301149/live",{}),
+            ("/v1/segments/202617301149/arrivals",{"position":["11"]})
         ]
         for route,q in checks:
             times=[]
@@ -58,9 +59,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--db",default="/opt/busx-fusion/busx_staging.sqlite3")
     args=p.parse_args()
-    suite=unittest.defaultTestLoader.discover(str(Path(__file__).resolve().parent),pattern="test_busx_live.py")
+    suite=unittest.defaultTestLoader.discover(str(Path(__file__).resolve().parent),pattern="test_busx_*.py")
     result=unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful() or result.testsRun==0:
+    if not result.wasSuccessful() or result.testsRun<16:
         raise SystemExit(1)
     if not audit(args.db):
         raise SystemExit(2)
