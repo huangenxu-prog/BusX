@@ -415,7 +415,8 @@ private struct SearchPage: View {
                 .padding(.horizontal, 20)
             HStack(spacing: 9) {
                 Image(systemName: "magnifyingglass").foregroundStyle(muted)
-                TextField("搜索线路、站点（如：60路）", text: $query)
+                TextField("搜索线路、站点（如：60路、沈村）", text: $query)
+                    .font(.system(size: 16))
                     .focused($focused).submitLabel(.search)
                     .onSubmit { remember(); focused = false }
                 if !query.isEmpty {
@@ -431,7 +432,7 @@ private struct SearchPage: View {
             ScrollView {
                 VStack(spacing: 12) {
                     HStack(spacing: 10) {
-                        searchMode(1, title: "查线路", subtitle: "经过哪些地方", symbol: "bus.fill", tint: orange)
+                        searchMode(1, title: "查线路", subtitle: "经过哪些地方", symbol: "bus.fill", tint: ShaoxingTheme.green)
                         searchMode(2, title: "查站点", subtitle: "哪些公交经过", symbol: "mappin.and.ellipse", tint: ShaoxingTheme.green)
                     }
                     if !keyword.isEmpty { resultContent }
@@ -464,13 +465,14 @@ private struct SearchPage: View {
             focused = true
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: symbol).font(.system(size: 24, weight: .semibold)).foregroundStyle(tint)
+                Image(systemName: symbol).font(.system(size: 28, weight: .semibold)).foregroundStyle(tint)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundStyle(ink)
-                    Text(subtitle).font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(ink)
-                }
+                    Text(title).font(.system(size: 19, weight: .bold)).foregroundStyle(ink)
+                    Text(subtitle).font(.system(size: 13)).foregroundStyle(ink)
+                }.fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-            }.padding(12).frame(maxWidth: .infinity)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .medium)).foregroundStyle(muted)
+            }.padding(12).frame(maxWidth: .infinity, minHeight: 76)
                 .background(tint.opacity(mode == id ? 0.22 : 0.10), in: RoundedRectangle(cornerRadius: 14))
                 .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(.white, lineWidth: 2) }
         }.buttonStyle(.plain)
@@ -564,7 +566,7 @@ private struct FollowPage: View {
                                         Rectangle().fill(edge).frame(width: 1)
                                         VStack(alignment: .leading, spacing: 5) {
                                             Text("往 " + ride.destination).font(.system(size: 16, weight: .semibold)).foregroundStyle(ink)
-                                            Text("乘车站：" + ride.stationName).font(.system(size: 13)).foregroundStyle(muted)
+                                            Label("乘车站：" + ride.stationName, systemImage: "mappin.and.ellipse").font(.system(size: 13)).foregroundStyle(muted)
                                         }.frame(maxWidth: .infinity, alignment: .leading)
                                     }
                                 }.buttonStyle(.plain)
@@ -677,7 +679,10 @@ private struct StopLineLink: View {
                 Text(verbatim: destinationText).foregroundColor(ink)
                 Spacer(minLength: 4)
                 if let first = line.firstTime, let last = line.lastTime {
-                    Text("头 \(first) 末 \(last)").font(.system(size: 11)).foregroundStyle(muted)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("首 " + first)
+                        Text("末 " + last)
+                    }.font(.system(size: 12, weight: .medium)).monospacedDigit().foregroundStyle(muted)
                 }
                 Image(systemName: "chevron.right").foregroundColor(muted)
             }.padding(.vertical, 6)
@@ -914,7 +919,8 @@ private struct DetailPage: View {
                             arrivalColumn("下一辆", value: arrivals.first, primary: true)
                             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 64)
                             arrivalColumn("再下一辆", value: arrivals.dropFirst().first, primary: false)
-                        }.padding(18).background(orange, in: RoundedRectangle(cornerRadius: 20))
+                        }.padding(18)
+                            .background(LinearGradient(colors: [ShaoxingTheme.green, ShaoxingTheme.green.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
                         Surface {
                             HStack {
                                 serviceMetric("头班", value: d.first, icon: "clock")
@@ -928,11 +934,13 @@ private struct DetailPage: View {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
                                     Label("近期发车时间参考", systemImage: "calendar").font(.system(size: 19, weight: .bold))
-                                    Spacer()
-                                    Text("往 " + d.destination).font(.system(size: 13, weight: .medium)).foregroundStyle(orange)
+                                    Spacer(minLength: 0)
                                 }
                                 Divider()
-                                Text("始发站：" + (d.stations.first?.sn ?? "—")).font(.system(size: 14)).foregroundStyle(muted)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("始发站：" + (d.stations.first?.sn ?? "—"))
+                                    Text("往 " + d.destination).foregroundStyle(orange)
+                                }.font(.system(size: 14)).foregroundStyle(muted)
                                 if let schedule, schedule.line_id == d.id,
                                    schedule.origin == d.stations.first?.sn, schedule.destination == d.destination {
                                     let groups = ["早上", "上午", "下午", "晚上"]
@@ -1062,7 +1070,7 @@ private struct DetailPage: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(value.map { String($0.minutes) } ?? "—").font(.system(size: 39, weight: .bold, design: .rounded))
+                Text(value.map { String($0.minutes) } ?? "—").font(.system(size: primary ? 43 : 36, weight: .bold, design: .rounded)).monospacedDigit()
                 if value != nil { Text("分钟").font(.system(size: 17, weight: .semibold)) }
             }.foregroundStyle(primary ? ShaoxingTheme.gold : .white)
             Text(value.map { item in
