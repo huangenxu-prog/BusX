@@ -2,6 +2,8 @@
 import json
 import math
 import time
+import threading
+from collections import OrderedDict
 import urllib.request
 import urllib.parse
 from busx_fusion import distance
@@ -38,6 +40,7 @@ def resolve_target(c, segment, position):
     if expected!=approved: return None
     row=c.execute("SELECT station_id FROM busx_route_stops WHERE segment_id=? AND position=?",(segment,position)).fetchone()
     if not row or row[0]!=p["busx_station_id"]: return None
+    if not p.get("source_coordinate"): return None
     lat,lon=p["source_coordinate"]
     if not (29<=lat<=31 and 119<=lon<=122): return None
     return {"city_id":"044","line_id":source,"target_order":position,
@@ -81,3 +84,53 @@ def query(c,segment,position,getter=fetch_target):
     try: return parse_arrivals(target,getter(target))
     except (OSError,ValueError,TypeError,KeyError,OverflowError):
         return {"status":"unavailable","arrivals":None}
+
+class ArrivalCache:
+    """Bounded cache for one verified direction and target occurrence."""
+    def __init__(self,getter=fetch_target,clock=time.monotonic,wall=time.time):
+        self.getter=getter
+        self.clock=clock
+        self.wall=wall
+        self.lock=threading.Lock()
+        self.entries=OrderedDict()
+        self.inflight=set()
+        self.slots=threading.BoundedSemaphore(2)
+        self.retry=OrderedDict()
+
+    def get(self,c,segment,position):
+        target=resolve_target(c,segment,position)
+        if target is None:
+            return {"status":"not_verified","arrivals":None}
+        key=tuple(sorted(target.items()))
+        with self.lock:
+            now=self.clock()
+            cached=self.entries.get(key)
+            if cached and now-cached[0]<15:
+                data=cached[1]
+                if all(a["arrival_epoch"]>=self.wall() for a in data["arrivals"]):
+                    return data
+            if key in self.inflight or now<self.retry.get(key,0) or not self.slots.acquire(blocking=False):
+                return {"status":"refresh_pending","arrivals":None}
+            self.inflight.add(key)
+        try:
+            data=parse_arrivals(target,self.getter(target),now=self.wall())
+            with self.lock:
+                if data["arrivals"] is not None:
+                    self.entries[key]=(self.clock(),data)
+                    self.entries.move_to_end(key)
+                    while len(self.entries)>128: self.entries.popitem(last=False)
+                else:
+                    self.entries.pop(key,None)
+                    self.retry[key]=self.clock()+10
+                    while len(self.retry)>128: self.retry.popitem(last=False)
+            return data
+        except (OSError,ValueError,KeyError,TypeError,OverflowError):
+            with self.lock:
+                self.entries.pop(key,None)
+                self.retry[key]=self.clock()+10
+                while len(self.retry)>128: self.retry.popitem(last=False)
+            return {"status":"unavailable","arrivals":None}
+        finally:
+            with self.lock:
+                self.inflight.discard(key)
+                self.slots.release()
