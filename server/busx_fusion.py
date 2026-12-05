@@ -48,8 +48,8 @@ def reconcile(conn):
     for bid, oid, name in conn.execute(
         "SELECT s.id,s.official_id,l.name FROM busx_segments s JOIN busx_lines l ON l.id=s.line_id"):
         segments[route_name(name)].append((bid,oid))
-    stations = {oid:bid for oid,bid in conn.execute(
-        "SELECT official_id,id FROM busx_stations WHERE official_id IS NOT NULL")}
+    stations = {oid:(bid,name,lat,lon) for oid,bid,name,lat,lon in conn.execute(
+        "SELECT official_id,id,name,latitude,longitude FROM busx_stations WHERE official_id IS NOT NULL")}
     for lid,payload in conn.execute("SELECT realtime_line_id,payload FROM verified_routes"):
         d=json.loads(payload)
         line=d["line"]
@@ -57,7 +57,7 @@ def reconcile(conn):
         normal=[s for s in stops if str(s.get("order"))!="999"]
         special=[s for s in stops if str(s.get("order"))=="999"]
         result={"source_id":lid,"name":line.get("name"),"status":"unresolved","matches":[]}
-        if (str(line.get("lineId"))!=lid or not normal or
+        if (str(line.get("lineId"))!=lid or len(normal)<2 or
             [str(s.get("order")) for s in normal]!=[str(i) for i in range(1,len(normal)+1)] or
             str(line.get("stationsNum"))!=str(len(normal)) or
             norm(normal[0].get("sn"))!=norm(line.get("startSn")) or
@@ -71,32 +71,45 @@ def reconcile(conn):
                 r=json.loads(raw)
                 try: n=int(r["station_number"])
                 except (ValueError,TypeError,KeyError): continue
-                groups[n][str(r.get("station_id"))]=r
+                groups[n][(str(r.get("station_id")),norm(r.get("station_name")))]=r
             # Only compare actual forward station order; never reverse physical stops.
             matches=[]
+            positions=[]
             for s in normal:
                 n=int(s["order"])
                 p=point(s,"wgsLat","wgsLng")
                 options=[]
-                for sid,r in groups.get(n,{}).items():
-                    q=point(r,"lat","lon")
-                    if p and q and sid in stations and norm(r.get("station_name"))==norm(s.get("sn")):
-                        options.append((distance(*p,*q),sid))
-                options.sort()
-                if len(options)==1 and options[0][0]<=30:
-                    m,sid=options[0]
-                    matches.append({"order":n,"official_station_id":sid,"busx_station_id":stations[sid],
-                                    "source_station_id":s.get("sId"),"distance_m":round(m,2)})
-            exact=(set(groups)==set(range(1,len(normal)+1)) and
-                   all(len(g)==1 for g in groups.values()) and len(matches)==len(normal))
+                group=groups.get(n,{})
+                for (sid,name),r in group.items():
+                    if sid not in stations or name!=norm(s.get("sn")):
+                        continue
+                    bid_station,station_name,lat,lon=stations[sid]
+                    if norm(station_name)!=name: continue
+                    q=point({"lat":lat,"lon":lon},"lat","lon")
+                    m=distance(*p,*q) if p and q else None
+                    options.append((sid,bid_station,m,q))
+                if len(group)==1 and len(options)==1 and s.get("sId"):
+                    sid,bid_station,m,q=options[0]
+                    item={"order":n,"official_station_id":sid,"busx_station_id":bid_station,
+                          "source_station_id":str(s["sId"]),
+                          "distance_m":round(m,2) if m is not None else None,
+                          "official_coordinate":q,"source_coordinate":p,
+                          "coordinate_status":"within_30m" if m is not None and m<=30 else "review"}
+                    positions.append(item)
+                    if item["coordinate_status"]=="within_30m":
+                        matches.append(item)
+            sequence_exact=(set(groups)==set(range(1,len(normal)+1)) and
+                   len(positions)==len(normal))
+            exact=sequence_exact and len(matches)==len(normal)
             result["matches"].append({"segment_id":bid,"official_segment_id":oid,
                 "matched_positions":len(matches),"total_positions":len(normal),
-                "exact_candidate":exact,"positions":matches})
-        result["matches"].sort(key=lambda m:(m["matched_positions"],m["segment_id"]),reverse=True)
-        exact=[m for m in result["matches"] if m["exact_candidate"]]
+                "exact_candidate":exact,"sequence_candidate":sequence_exact,
+                "sequence_positions":len(positions),"positions":positions})
+        result["matches"].sort(key=lambda m:(m["sequence_positions"],m["matched_positions"],m["segment_id"]),reverse=True)
+        exact=[m for m in result["matches"] if m["sequence_candidate"]]
         result["special_stops"]=special
         if len(exact)==1 and not special:
-            result["status"]="strict_candidate"
+            result["status"]="strict_candidate" if exact[0]["exact_candidate"] else "sequence_candidate_coordinate_review"
             result["candidate_segment_id"]=exact[0]["segment_id"]
         else:
             result["reason"]="requires_review"
