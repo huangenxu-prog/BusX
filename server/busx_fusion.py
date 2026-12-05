@@ -93,7 +93,7 @@ def reconcile(conn):
                     item={"order":n,"official_station_id":sid,"busx_station_id":bid_station,
                           "source_station_id":str(s["sId"]),
                           "distance_m":round(m,2) if m is not None else None,
-                          "official_coordinate":q,"source_coordinate":p,
+                          "official_coordinate":list(q) if q else None,"source_coordinate":list(p) if p else None,
                           "coordinate_status":"within_30m" if m is not None and m<=30 else "review"}
                     positions.append(item)
                     if item["coordinate_status"]=="within_30m":
