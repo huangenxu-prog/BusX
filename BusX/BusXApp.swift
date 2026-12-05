@@ -5,7 +5,18 @@ import UIKit
 
 @main
 struct BusXApp: App {
-    var body: some Scene { WindowGroup { OfficialBusRoot(onLegacy: {}) } }
+    var body: some Scene {
+        WindowGroup {
+            if let url = Bundle.main.url(forResource: "SampleEndpoint", withExtension: "plist"),
+               let config = NSDictionary(contentsOf: url),
+               let endpoint = config["fusion_endpoint"] as? String,
+               !endpoint.isEmpty {
+                RootView()
+            } else {
+                OfficialBusRoot(onLegacy: {})
+            }
+        }
+    }
 }
 
 struct Direction: Identifiable, Hashable {

@@ -63,6 +63,16 @@ jobs:
           set -euo pipefail
           swiftc -parse-as-library BusX/OfficialTransitAPI.swift server/OfficialTransitSmoke.swift -o /tmp/busx-official-test
           /tmp/busx-official-test
+      - name: Verify configured public fusion gateway
+        if: github.ref_name == 'integration/shaoxing-data'
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint=$(/usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' BusX/SampleEndpoint.plist 2>/dev/null || true)
+          if [ -n "$endpoint" ]; then
+            curl --fail --silent --show-error --max-time 15 --retry 2 --retry-delay 2 "${endpoint%/}/v1/health" > /tmp/busx-public-health.json
+            python3 -c 'import json; d=json.load(open("/tmp/busx-public-health.json")); assert d["status"]=="ok" and d["live_enabled"] and d["arrival_enabled"] and d["route_coverage"]>0; print(d)'
+          fi
       - name: Generate project
         run: xcodegen generate
       - name: Compile for iPhone
@@ -93,6 +103,8 @@ jobs:
             cmp "BusX/$name.png" "build/Build/Products/Release-iphoneos/BusX.app/$name.png"
           done
           /usr/libexec/PlistBuddy -c 'Print :endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
+          cmp BusX/SampleEndpoint.plist build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist || python3 -c 'import plistlib; a="BusX/SampleEndpoint.plist"; b="build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist"; assert plistlib.load(open(a,"rb"))==plistlib.load(open(b,"rb"))'
+          /usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
       - name: Package unsigned IPA
         if: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[compile-only]')) || (github.event_name == 'workflow_dispatch' && inputs.package_ipa) }}
         run: |
