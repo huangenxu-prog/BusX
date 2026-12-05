@@ -42,6 +42,19 @@ def route_name(s):
         s=s[len("地铁"):]
     return s.removesuffix("路")
 
+def physical_id(stop):
+    """Preserve upstream physical identity separately from query sId."""
+    value=stop.get("physicalStId")
+    return str(value).strip() if value is not None and str(value).strip() not in ("","0","999") else None
+
+def approval_matches(approval, positions):
+    """Older direction approvals may lack physical identity; do not rewrite them."""
+    old=approval.get("positions")
+    if approval.get("scope")!="vehicle_direction_only" or not isinstance(old,list) or len(old)!=len(positions):
+        return False
+    return all(a==({k:v for k,v in b.items() if k!="physical_station_id"}
+                   if "physical_station_id" not in a else b) for a,b in zip(old,positions))
+
 def reconcile(conn):
     segments = defaultdict(list)
     for bid, oid, name in conn.execute(
@@ -123,6 +136,7 @@ def reconcile(conn):
                           "distance_m":round(m,2) if m is not None else None,
                           "official_coordinate":list(q) if q else None,"source_coordinate":list(p) if p else None,
                           "coordinate_status":"within_30m" if m is not None and m<=30 else "review"}
+                    item["physical_station_id"]=physical_id(s)
                     positions.append(item)
                     if item["coordinate_status"]=="within_30m":
                         matches.append(item)
