@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Internal read-only BusX catalog API. No live claims from candidate mappings."""
 import argparse
+import re
 import json
 import sqlite3
 import math
@@ -29,15 +30,33 @@ def search_term(q):
 def dispatch(c,path,q,live_cache=None,arrival_cache=None):
     limit=integer(q,"limit",50,1,100)
     offset=integer(q,"offset",0,0,100000)
+    if path=="/v1/arrivals/batch":
+        values=q.get("target",[])
+        if not 1<=len(values)<=10:
+            raise ValueError("target count")
+        keys=[]
+        for value in values:
+            match=re.fullmatch(r"(2026[A-Za-z0-9_-]+),([1-9][0-9]{0,2})",value)
+            if not match or int(match[2])>=999:
+                raise ValueError("target")
+            keys.append((match[1],int(match[2])))
+        items=arrival_cache.batch(c,keys) if arrival_cache else [
+            {"segment_id":sid,"position":pos,"status":"not_verified","arrivals":None} for sid,pos in keys]
+        return 200,{"items":items}
     if path=="/v1/health":
         return 200,{"status":"ok","database":"staging","live_enabled":live_cache is not None,
             "arrival_enabled":arrival_cache is not None,
             "route_coverage":c.execute("SELECT COUNT(DISTINCT segment_id) FROM busx_route_stops").fetchone()[0]}
+    # Older databases have no official retirement overlay.
+    def eligible():
+        exists=c.execute("SELECT 1 FROM sqlite_master WHERE name='busx_retired_segments'").fetchone()
+        return " AND s.id NOT IN (SELECT id FROM busx_retired_segments)" if exists else ""
     if path=="/v1/lines":
-        return 200,{"items":rows(c,"""SELECT l.id,l.official_id,l.name,l.status,
-            (SELECT COUNT(*) FROM busx_segments s WHERE s.line_id=l.id) AS segment_count
+        active=eligible()
+        return 200,{"items":rows(c,f"""SELECT l.id,l.official_id,l.name,l.status,
+            (SELECT COUNT(*) FROM busx_segments s WHERE s.line_id=l.id{active}) AS segment_count
             FROM busx_lines l WHERE l.name LIKE ? ESCAPE '!'
-            AND EXISTS(SELECT 1 FROM busx_segments s WHERE s.line_id=l.id)
+            AND EXISTS(SELECT 1 FROM busx_segments s WHERE s.line_id=l.id{active})
             ORDER BY l.name,l.id LIMIT ? OFFSET ?""",(search_term(q),limit,offset)),
             "catalog_status":"candidate"}
     if path=="/v1/stations":
@@ -61,8 +80,8 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
         lid=parts[2]
         items=rows(c,"SELECT id,official_id,name,status FROM busx_lines WHERE id=?",(lid,))
         if not items: return 404,{"error":"not_found"}
-        return 200,{"line":items[0],"segments":rows(c,"""SELECT id,official_id,start_name,end_name,status
-            FROM busx_segments WHERE line_id=? ORDER BY id""",(lid,))}
+        return 200,{"line":items[0],"segments":rows(c,f"""SELECT id,official_id,start_name,end_name,status
+            FROM busx_segments s WHERE line_id=?{eligible()} ORDER BY id""",(lid,))}
     if len(parts)==4 and parts[:2]==["v1","segments"] and parts[3]=="arrivals":
         sid=parts[2]
         position=integer(q,"position",0,1,998)
@@ -79,7 +98,7 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
         if live_cache is None:
             return 200,unavailable
         # Require explicit verified mapping in both directions; candidates never qualify.
-        mappings=rows(c,"""SELECT source_id FROM busx_source_mapping
+        mappings=rows(c,"""SELECT source_id,payload FROM busx_source_mapping
             WHERE entity_type='segment' AND busx_id=? AND source='chelaile'
             AND status='verified'""",(sid,))
         if len(mappings)!=1: return 200,unavailable
@@ -95,6 +114,16 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
         expected=[(str(s["order"]),str(s["sId"])) for s in d["stations"] if str(s["order"])!="999"]
         if len(expected)<2 or [x[0] for x in expected]!=[str(i) for i in range(1,len(expected)+1)]:
             return 200,unavailable
+        if mappings[0]["payload"]:
+            approval=json.loads(mappings[0]["payload"])
+            pos=approval.get("positions",[])
+            if approval.get("scope")!="vehicle_direction_only" or expected!=[
+                    (str(p["order"]),p["source_station_id"]) for p in pos]:
+                return 200,unavailable
+            static=[tuple(r) for r in c.execute("""SELECT position,station_id FROM busx_route_stops
+                WHERE segment_id=? ORDER BY position""",(sid,))]
+            if static!=[(p["order"],p["busx_station_id"]) for p in pos]:
+                return 200,unavailable
         return 200,live_cache.get(source,expected)
     if len(parts)==3 and parts[:2]==["v1","segments"]:
         sid=parts[2]
@@ -104,15 +133,16 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
         stops=rows(c,"""SELECT r.position,r.source,r.source_order,r.status,s.id AS station_id,
             s.name,s.latitude,s.longitude FROM busx_route_stops r JOIN busx_stations s
             ON s.id=r.station_id WHERE r.segment_id=? ORDER BY r.position""",(sid,))
-        return 200,{"segment":items[0],"stations":stops,"station_status":"static_candidate" if stops else "unavailable",
+        archived=c.execute("SELECT 1 FROM busx_segments s WHERE id=?"+eligible(),(sid,)).fetchone() is None
+        return 200,{"segment":items[0],"official_retirement":archived,"stations":stops,"station_status":"static_candidate" if stops else "unavailable",
             "live":{"status":"not_verified","vehicles":None,"arrivals":None}}
     if len(parts)==4 and parts[:2]==["v1","stations"] and parts[3]=="routes":
         sid=parts[2]
         if not c.execute("SELECT 1 FROM busx_stations WHERE id=?",(sid,)).fetchone():
             return 404,{"error":"not_found"}
-        return 200,{"items":rows(c,"""SELECT r.position,r.segment_id,l.name,s.start_name,s.end_name,r.status
+        return 200,{"items":rows(c,f"""SELECT r.position,r.segment_id,l.name,s.start_name,s.end_name,r.status
             FROM busx_route_stops r JOIN busx_segments s ON s.id=r.segment_id
-            JOIN busx_lines l ON l.id=s.line_id WHERE r.station_id=?
+            JOIN busx_lines l ON l.id=s.line_id WHERE r.station_id=?{eligible()}
             ORDER BY l.name,r.segment_id,r.position LIMIT ? OFFSET ?""",(sid,limit,offset)),
             "coverage":"partial_static_candidates","live_enabled":False}
     return 404,{"error":"not_found"}
@@ -133,6 +163,7 @@ def main():
     arrival_cache=ArrivalCache() if args.enable_live else None
     if live_cache is not None:
         arrival_cache.slots=live_cache.slots
+        arrival_cache.backoff=live_cache.backoff
     with closing(open_db(args.db)) as c:
         dispatch(c,"/v1/health",{},live_cache,arrival_cache)
     class Handler(BaseHTTPRequestHandler):

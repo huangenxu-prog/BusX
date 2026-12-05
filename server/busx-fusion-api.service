@@ -1,0 +1,21 @@
+[Unit]
+Description=BusX Shaoxing read-only transit API
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B /opt/busx-fusion/managed/current/busx_api.py --db /opt/busx-fusion/busx_staging.sqlite3 --port 8788 --enable-live
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

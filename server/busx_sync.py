@@ -2,7 +2,9 @@
 """Refresh explicitly selected route details via the local service.
 No default bulk crawl, no live vehicle persistence, no automatic activation.
 """
+from busx_maintenance import writer_lock
 import argparse
+from http.client import HTTPException
 import json
 import sqlite3
 import time
@@ -11,28 +13,21 @@ import urllib.request
 import urllib.parse
 from pathlib import Path
 from contextlib import closing
-from busx_fusion import norm
+from busx_detail import validate
 
 MAX_BYTES = 4_000_000
 TTL = 86400
 
-def validate(lid, d):
+def identity(d):
     line=d["line"]
-    stations=d["stations"]
-    if not isinstance(stations,list) or not 1<=len(stations)<=1000:
-        raise ValueError("station count")
-    if str(line["lineId"])!=lid:
-        raise ValueError("source id mismatch")
-    normal=[s for s in stations if str(s["order"])!="999"]
-    if not normal or [str(s["order"]) for s in normal]!=[str(i) for i in range(1,len(normal)+1)]:
-        raise ValueError("station order")
-    if int(line["stationsNum"])!=len(normal):
-        raise ValueError("declared station count")
-    if norm(normal[0]["sn"])!=norm(line["startSn"]) or norm(normal[-1]["sn"])!=norm(line["endSn"]):
-        raise ValueError("endpoint mismatch")
-    if any(not s.get("sId") or not norm(s.get("sn")) for s in stations):
-        raise ValueError("station identity")
-    return {"line":line,"stations":stations,"reverseDirection":d.get("reverseDirection")}
+    reverse=d.get("reverseDirection") or ""
+    if isinstance(reverse,dict):
+        reverse=reverse.get("lineId","")
+    line_keys=("lineId","name","direction","startSn","endSn","stationsNum")
+    stop_keys=("order","sId","sn","physicalStId","wgsLat","wgsLng")
+    return {"line":[str(line.get(k,"")) for k in line_keys],
+            "stops":[[str(s.get(k,"")) for k in stop_keys] for s in d["stations"]],
+            "reverse":str(reverse)}
 
 def fetch(lid):
     url="http://127.0.0.1:8787/v1/lines/detail?"+urllib.parse.urlencode({"city_id":"044","line_id":lid})
@@ -65,16 +60,49 @@ def sync(c, ids, getter=fetch, now=time.time, wait=time.sleep, ttl=TTL):
             continue
         if attempted: wait(5)
         attempted=True
+        before=c.execute("SELECT payload FROM verified_routes WHERE realtime_line_id=?",(lid,)).fetchone()
         try:
             d=validate(lid,getter(lid))
-        except (OSError, ValueError, KeyError, TypeError, OverflowError) as e:
+            identity(d)
+        except (HTTPException,OSError, ValueError, KeyError, TypeError, OverflowError, AttributeError) as e:
             stats.update(stopped=True,failed_id=lid,error_type=type(e).__name__)
             break
         with c:
+            c.execute("BEGIN IMMEDIATE")
+            latest=c.execute("SELECT payload,status FROM verified_routes WHERE realtime_line_id=?",(lid,)).fetchone()
+            if (latest[0] if latest else None)!=(before[0] if before else None):
+                stats.update(stopped=True,failed_id=lid,error_type="concurrent_update")
+                break
+            same=False
+            if latest:
+                try:
+                    same=identity(json.loads(latest[0]))==identity(d)
+                except (TypeError, KeyError, ValueError, AttributeError):
+                    pass
+            status=latest[1] if same else "pending_validation"
+            if not same:
+                c.execute("""CREATE TABLE IF NOT EXISTS busx_detail_history(
+                    event INTEGER PRIMARY KEY,source_id TEXT NOT NULL,updated_at INTEGER NOT NULL,
+                    previous_identity TEXT,next_identity TEXT NOT NULL)""")
+                try:
+                    previous=identity(json.loads(latest[0])) if latest else None
+                except (ValueError,TypeError,KeyError,AttributeError):
+                    previous={"invalid_previous_payload":latest[0]}
+                c.execute("""INSERT INTO busx_detail_history
+                    (source_id,updated_at,previous_identity,next_identity) VALUES(?,?,?,?)""",
+                    (lid,int(now()),json.dumps(previous,ensure_ascii=False),json.dumps(identity(d),ensure_ascii=False)))
+            if latest and not same:
+                c.execute("""CREATE TABLE IF NOT EXISTS busx_stop_recheck(
+                    source_id TEXT,position INTEGER,PRIMARY KEY(source_id,position))""")
+                c.executemany("INSERT OR IGNORE INTO busx_stop_recheck VALUES(?,?)",
+                              ((lid,int(s["order"])) for s in d["stations"]))
+                c.execute("""UPDATE busx_source_mapping SET status='pending_validation'
+                    WHERE entity_type='segment' AND source='chelaile' AND source_id=?
+                    AND status='verified'""",(lid,))
             c.execute("""INSERT INTO verified_routes VALUES(?,?,?,?)
                 ON CONFLICT(realtime_line_id) DO UPDATE SET
                 station_count=excluded.station_count,status=excluded.status,payload=excluded.payload""",
-                (lid,len(d["stations"]),"pending_validation",json.dumps(d,ensure_ascii=False)))
+                (lid,len(d["stations"]),status,json.dumps(d,ensure_ascii=False)))
             c.execute("""INSERT INTO busx_sync_state VALUES(?,?,'ok')
                 ON CONFLICT(source_id) DO UPDATE SET fetched_at=excluded.fetched_at,status='ok'""",
                 (lid,int(now())))
@@ -95,8 +123,11 @@ def main():
         p.error("explicit authorization and at most 10 selected directions required")
     path=Path(args.db).resolve()
     if not path.is_file(): p.error("database missing")
-    with closing(sqlite3.connect(path.as_uri()+"?mode=rw",uri=True,timeout=5)) as c:
-        print(json.dumps(sync(c,ids),ensure_ascii=False))
+    with writer_lock(path), closing(sqlite3.connect(path.as_uri()+"?mode=rw",uri=True,timeout=5)) as c:
+        result=sync(c,ids)
+        print(json.dumps(result,ensure_ascii=False))
+        if result["stopped"]:
+            raise SystemExit(2)
 
 if __name__=="__main__":
     main()

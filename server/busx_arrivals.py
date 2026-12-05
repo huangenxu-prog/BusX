@@ -1,4 +1,7 @@
 """Target-stop ETA adapter. No calculated or fabricated arrival predictions."""
+from concurrent.futures import ThreadPoolExecutor
+from busx_backoff import Backoff
+from http.client import HTTPException
 import json
 import math
 import time
@@ -6,7 +9,7 @@ import threading
 from collections import OrderedDict
 import urllib.request
 import urllib.parse
-from busx_fusion import distance
+from busx_detail import norm
 
 def resolve_target(c, segment, position):
     records=c.execute("""SELECT source_id,payload FROM busx_source_mapping
@@ -14,6 +17,9 @@ def resolve_target(c, segment, position):
         AND status='verified'""",(segment,)).fetchall()
     if len(records)!=1: return None
     source,payload=records[0]
+    if c.execute("SELECT 1 FROM sqlite_master WHERE name='busx_stop_recheck'").fetchone() and c.execute(
+            "SELECT 1 FROM busx_stop_recheck WHERE source_id=? AND position=?",(source,position)).fetchone():
+        return None
     if c.execute("""SELECT COUNT(*) FROM busx_source_mapping
         WHERE entity_type='segment' AND source='chelaile' AND source_id=?
         AND status='verified'""",(source,)).fetchone()[0]!=1: return None
@@ -29,6 +35,9 @@ def resolve_target(c, segment, position):
     verified=c.execute("""SELECT COUNT(*) FROM busx_source_mapping
         WHERE entity_type='station' AND busx_id=? AND source='chelaile'
         AND source_id=? AND status='verified'""",(p["busx_station_id"],p["source_station_id"])).fetchone()[0]
+    if c.execute("""SELECT COUNT(*) FROM busx_source_mapping WHERE entity_type='station'
+            AND busx_id=? AND source='chelaile' AND status='verified'""",(p["busx_station_id"],)).fetchone()[0]!=1:
+        return None
     if verified!=1: return None
     if c.execute("""SELECT COUNT(*) FROM busx_source_mapping
         WHERE entity_type='station' AND source='chelaile' AND source_id=?
@@ -40,6 +49,16 @@ def resolve_target(c, segment, position):
     if expected!=approved: return None
     row=c.execute("SELECT station_id FROM busx_route_stops WHERE segment_id=? AND position=?",(segment,position)).fetchone()
     if not row or row[0]!=p["busx_station_id"]: return None
+    master=c.execute("""SELECT official_id,latitude,longitude,name FROM busx_stations WHERE id=?""",
+                     (p["busx_station_id"],)).fetchall()
+    if len(master)!=1 or master[0][0]!=p.get("official_station_id"): return None
+    try:
+        current_coordinate=[float(v) for v in master[0][1:3]]
+    except (TypeError,ValueError):
+        return None
+    if current_coordinate!=p.get("official_coordinate"): return None
+    by_order=[s for s in route["stations"] if str(s["order"])==str(position)]
+    if len(by_order)!=1 or norm(by_order[0].get("sn"))!=norm(master[0][3]): return None
     if not p.get("source_coordinate"): return None
     lat,lon=p["source_coordinate"]
     if not (29<=lat<=31 and 119<=lon<=122): return None
@@ -57,6 +76,8 @@ def parse_arrivals(target,data,now=None):
     now=time.time() if now is None else now
     if str(data["line"]["lineId"])!=target["line_id"] or str(data["targetOrder"])!=str(target["target_order"]):
         raise ValueError("target mismatch")
+    if data.get("targetStationId") is not None and str(data["targetStationId"])!=target["station_id"]:
+        raise ValueError("station mismatch")
     if data.get("realData") is not True:
         return {"status":"unavailable","arrivals":None}
     buses=data["buses"]
@@ -82,13 +103,14 @@ def query(c,segment,position,getter=fetch_target):
     target=resolve_target(c,segment,position)
     if target is None: return {"status":"not_verified","arrivals":None}
     try: return parse_arrivals(target,getter(target))
-    except (OSError,ValueError,TypeError,KeyError,OverflowError):
+    except (HTTPException,OSError,AttributeError,ValueError,TypeError,KeyError,OverflowError):
         return {"status":"unavailable","arrivals":None}
 
 class ArrivalCache:
     """Bounded cache for one verified direction and target occurrence."""
     def __init__(self,getter=fetch_target,clock=time.monotonic,wall=time.time):
         self.getter=getter
+        self.backoff=Backoff(clock)
         self.clock=clock
         self.wall=wall
         self.lock=threading.Lock()
@@ -96,9 +118,28 @@ class ArrivalCache:
         self.inflight=set()
         self.slots=threading.BoundedSemaphore(2)
         self.retry=OrderedDict()
+        self.batch_slot=threading.BoundedSemaphore(1)
 
     def get(self,c,segment,position):
-        target=resolve_target(c,segment,position)
+        return self.get_target(resolve_target(c,segment,position))
+
+    def batch(self,c,keys):
+        if not self.batch_slot.acquire(blocking=False):
+            return [{"segment_id":s,"position":p,"status":"refresh_pending","arrivals":None} for s,p in keys]
+        try:
+            unique=list(dict.fromkeys(keys))
+            c.execute("SAVEPOINT batch_targets")
+            try:
+                targets=[resolve_target(c,*key) for key in unique]
+            finally:
+                c.execute("RELEASE batch_targets")
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                results=dict(zip(unique,workers.map(self.get_target,targets)))
+            return [{"segment_id":s,"position":p,**results[s,p]} for s,p in keys]
+        finally:
+            self.batch_slot.release()
+
+    def get_target(self,target):
         if target is None:
             return {"status":"not_verified","arrivals":None}
         key=tuple(sorted(target.items()))
@@ -109,7 +150,7 @@ class ArrivalCache:
                 data=cached[1]
                 if all(a["arrival_epoch"]>=self.wall() for a in data["arrivals"]):
                     return data
-            if key in self.inflight or now<self.retry.get(key,0) or not self.slots.acquire(blocking=False):
+            if self.backoff.active() or key in self.inflight or now<self.retry.get(key,0) or not self.slots.acquire(blocking=False):
                 return {"status":"refresh_pending","arrivals":None}
             self.inflight.add(key)
         try:
@@ -124,7 +165,8 @@ class ArrivalCache:
                     self.retry[key]=self.clock()+10
                     while len(self.retry)>128: self.retry.popitem(last=False)
             return data
-        except (OSError,ValueError,KeyError,TypeError,OverflowError):
+        except (HTTPException,OSError,AttributeError,ValueError,KeyError,TypeError,OverflowError) as exc:
+            self.backoff.observe(exc)
             with self.lock:
                 self.entries.pop(key,None)
                 self.retry[key]=self.clock()+10

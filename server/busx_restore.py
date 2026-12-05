@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Conservative static recovery; never overwrites a populated or verified segment."""
+from contextlib import nullcontext
+from busx_maintenance import writer_lock
 import argparse
 import json
 import sqlite3
@@ -19,6 +21,8 @@ def restore(c,apply=False):
         # Do not touch approved directions even if their static stops disappeared.
         protected={r[0] for r in c.execute("""SELECT busx_id FROM busx_source_mapping
             WHERE entity_type='segment' AND status='verified'""")}
+        if c.execute("SELECT 1 FROM sqlite_master WHERE name='busx_official_current'").fetchone():
+            protected.update(r[0] for r in c.execute("SELECT segment_id FROM busx_official_current"))
         stations={str(oid):(bid,norm(name)) for oid,bid,name in c.execute(
             "SELECT official_id,id,name FROM busx_stations WHERE official_id IS NOT NULL")}
         grouped=defaultdict(lambda:defaultdict(set))
@@ -31,7 +35,7 @@ def restore(c,apply=False):
         for oid,r in candidates.items():
             sid=r["segment_id"]
             if sid in protected:
-                skipped.append({"segment_id":sid,"reason":"verified_direction"})
+                skipped.append({"segment_id":sid,"reason":"verified_direction_or_official_revision"})
                 continue
             g=grouped[oid]
             if set(g)!=set(range(1,r["station_count"]+1)) or any(len(v)!=1 for v in g.values()):
@@ -71,7 +75,7 @@ def main():
     a=p.parse_args()
     path=Path(a.db).resolve()
     if not path.is_file(): p.error("database missing")
-    with closing(sqlite3.connect(path.as_uri()+("?mode=rw" if a.apply else "?mode=ro"),uri=True,timeout=5)) as c:
+    with (writer_lock(path) if a.apply else nullcontext()), closing(sqlite3.connect(path.as_uri()+("?mode=rw" if a.apply else "?mode=ro"),uri=True,timeout=5)) as c:
         if a.apply:
             backup=path.with_name(path.name+".restore-backup-"+time.strftime("%Y%m%d-%H%M%S"))
             # Exclusive creation avoids clobbering an existing backup.

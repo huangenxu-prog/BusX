@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Approve one explicitly reviewed route, never bulk activate candidates."""
+from contextlib import nullcontext
+from busx_maintenance import writer_lock
 import argparse
 import json
 import sqlite3
@@ -55,7 +57,7 @@ def main():
     if a.apply and not a.reviewed: p.error("explicit review required")
     path=Path(a.db).resolve()
     if not path.is_file(): p.error("database missing")
-    with closing(sqlite3.connect(path.as_uri()+("?mode=rw" if a.apply else "?mode=ro"),uri=True,timeout=5)) as c:
+    with (writer_lock(path) if a.apply else nullcontext()), closing(sqlite3.connect(path.as_uri()+("?mode=rw" if a.apply else "?mode=ro"),uri=True,timeout=5)) as c:
         print(json.dumps(approve(c,a.source_id,a.segment_id,a.apply),ensure_ascii=False,indent=2))
 
 if __name__=="__main__":

@@ -1,4 +1,6 @@
 """Approve a single independently reviewed physical stop; no bulk activation."""
+from contextlib import nullcontext
+from busx_maintenance import writer_lock
 import argparse
 import json
 import sqlite3
@@ -34,6 +36,8 @@ def approve_stop(c,source,segment,position,official_stop,source_stop,apply=False
             c.execute("""INSERT INTO busx_source_mapping VALUES('station',?,'chelaile',?,'verified',?)
                 ON CONFLICT(entity_type,busx_id,source,source_id) DO UPDATE SET status='verified',payload=excluded.payload""",
                 (official_stop,source_stop,json.dumps(report,ensure_ascii=False)))
+            if c.execute("SELECT 1 FROM sqlite_master WHERE name='busx_stop_recheck'").fetchone():
+                c.execute("DELETE FROM busx_stop_recheck WHERE source_id=? AND position=?",(source,position))
             c.commit()
         else: c.rollback()
         return report
@@ -55,7 +59,7 @@ def main():
     if a.apply and not a.reviewed: p.error("explicit physical stop review required")
     path=Path(a.db).resolve()
     if not path.is_file(): p.error("database missing")
-    with closing(sqlite3.connect(path.as_uri()+("?mode=rw" if a.apply else "?mode=ro"),uri=True)) as c:
+    with (writer_lock(path) if a.apply else nullcontext()), closing(sqlite3.connect(path.as_uri()+("?mode=rw" if a.apply else "?mode=ro"),uri=True)) as c:
         print(json.dumps(approve_stop(c,a.source_id,a.segment_id,a.position,a.station_id,a.source_station_id,a.apply),ensure_ascii=False,indent=2))
 if __name__=="__main__":
     main()

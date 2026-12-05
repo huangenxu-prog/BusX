@@ -11,6 +11,7 @@ from contextlib import closing
 from pathlib import Path
 from busx_api import dispatch, open_db
 from busx_fusion import reconcile
+from busx_arrivals import resolve_target
 
 def audit(path):
     with closing(open_db(path)) as c:
@@ -22,6 +23,14 @@ def audit(path):
         counts["segments_with_stops"]=c.execute("SELECT COUNT(DISTINCT segment_id) FROM busx_route_stops").fetchone()[0]
         counts["verified_live_segments"]=c.execute("""SELECT COUNT(DISTINCT busx_id)
             FROM busx_source_mapping WHERE entity_type='segment' AND source='chelaile' AND status='verified'""").fetchone()[0]
+        target=resolve_target(c,"202617301149",11)
+        counts["verified_physical_stations"]=c.execute("""SELECT COUNT(DISTINCT busx_id)
+            FROM busx_source_mapping WHERE entity_type='station' AND source='chelaile'
+            AND status='verified'""").fetchone()[0]
+        plans={name:[r[3] for r in c.execute("EXPLAIN QUERY PLAN "+sql,args)] for name,sql,args in [
+            ("occurrences","SELECT station_id FROM busx_route_stops WHERE segment_id=? ORDER BY position",("202617301149",)),
+            ("relations","SELECT payload FROM official_relations WHERE segment_id=?",("17301149",)),
+            ("station_routes","SELECT segment_id FROM busx_route_stops WHERE station_id=?",("20261607121472",))]}
         timings={}
         checks=[
             ("/v1/health",{}),
@@ -51,9 +60,9 @@ def audit(path):
                     for r in reconcile(c)]
         report={"integrity":integrity,"foreign_key_errors":foreign,"counts":counts,
                 "d1001_static_fixture_ok":fixture,"local_query_timings":timings,
-                "reconciliation":candidates}
+                "d1001_target_resolves":bool(target),"query_plans":plans,"reconciliation":candidates}
         print(json.dumps(report,ensure_ascii=False,indent=2))
-        return integrity==["ok"] and foreign==0 and fixture
+        return integrity==["ok"] and foreign==0 and fixture and bool(target)
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -61,7 +70,7 @@ def main():
     args=p.parse_args()
     suite=unittest.defaultTestLoader.discover(str(Path(__file__).resolve().parent),pattern="test_busx_*.py")
     result=unittest.TextTestRunner(verbosity=2).run(suite)
-    if not result.wasSuccessful() or result.testsRun<16:
+    if not result.wasSuccessful() or result.testsRun<31:
         raise SystemExit(1)
     if not audit(args.db):
         raise SystemExit(2)

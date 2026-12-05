@@ -4,16 +4,15 @@
 Never modifies official source tables or activates live mappings.
 Run without --apply to preview; --apply writes a separate candidate table.
 """
+from contextlib import nullcontext
+from busx_maintenance import writer_lock
 import argparse
 import json
 import math
 import sqlite3
-import unicodedata
 from collections import Counter, defaultdict
+from busx_detail import norm, validate
 from pathlib import Path
-
-def norm(value):
-    return "".join(unicodedata.normalize("NFKC", str(value or "")).split())
 
 def official_id(value):
     value = str(value or "").strip()
@@ -50,10 +49,19 @@ def reconcile(conn):
         segments[route_name(name)].append((bid,oid))
     stations = {oid:(bid,name,lat,lon) for oid,bid,name,lat,lon in conn.execute(
         "SELECT official_id,id,name,latitude,longitude FROM busx_stations WHERE official_id IS NOT NULL")}
+    governed = {}
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE name='busx_govern_history'").fetchone():
+        for sid, raw in conn.execute("""SELECT h.segment_id,h.evidence FROM busx_govern_history h
+                WHERE event=(SELECT MAX(event) FROM busx_govern_history WHERE segment_id=h.segment_id)"""):
+            governed[sid]=json.loads(raw)
     for lid,payload in conn.execute("SELECT realtime_line_id,payload FROM verified_routes"):
-        d=json.loads(payload)
-        line=d["line"]
-        stops=d["stations"]
+        try:
+            d=validate(lid,json.loads(payload))
+            line=d["line"]
+            stops=d["stations"]
+        except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            yield {"source_id":lid,"status":"unresolved","matches":[],"reason":"invalid_detail"}
+            continue
         normal=[s for s in stops if str(s.get("order"))!="999"]
         special=[s for s in stops if str(s.get("order"))=="999"]
         result={"source_id":lid,"name":line.get("name"),"status":"unresolved","matches":[]}
@@ -66,12 +74,32 @@ def reconcile(conn):
             yield result
             continue
         for bid,oid in segments[route_name(line.get("name"))]:
+            evidence=governed.get(bid,{})
+            if evidence.get("official_revision") and (
+                    evidence.get("decision") not in ("recover","confirmed") or
+                    evidence.get("source_ids")!=[lid]):
+                continue
+            if evidence.get("decision") in ("populated_conflict","review","retired"):
+                continue
             groups=defaultdict(dict)
             for raw, in conn.execute("SELECT payload FROM official_relations WHERE segment_id=?",(oid,)):
-                r=json.loads(raw)
-                try: n=int(r["station_number"])
-                except (ValueError,TypeError,KeyError): continue
+                try:
+                    r=json.loads(raw)
+                    n=int(str(r["station_number"]))
+                except (ValueError,TypeError,KeyError):
+                    groups[-1][("","")]=None
+                    continue
                 groups[n][(str(r.get("station_id")),norm(r.get("station_name")))]=r
+            if evidence.get("decision") in ("recover","confirmed") and evidence.get("source_ids")==[lid]:
+                if revision:=evidence.get("official_revision"):
+                    groups=defaultdict(dict)
+                    for s in revision["stops"]:
+                        groups[s["position"]][(s["station_id"],norm(s["station_name"]))]=s
+                if len(evidence["stations"])==len(normal):
+                    for n,s in enumerate(normal,1):
+                        choices=[k for k in groups[n] if k[1]==norm(s.get("sn"))]
+                        if len(choices)==1 and "2026"+choices[0][0]==evidence["stations"][n-1]:
+                            groups[n]={choices[0]:groups[n][choices[0]]}
             # Only compare actual forward station order; never reverse physical stops.
             matches=[]
             positions=[]
@@ -81,7 +109,7 @@ def reconcile(conn):
                 options=[]
                 group=groups.get(n,{})
                 for (sid,name),r in group.items():
-                    if sid not in stations or name!=norm(s.get("sn")):
+                    if sid in ("","0","999") or sid not in stations or stations[sid][0]!="2026"+sid or name!=norm(s.get("sn")):
                         continue
                     bid_station,station_name,lat,lon=stations[sid]
                     if norm(station_name)!=name: continue
@@ -122,20 +150,21 @@ def main():
     args=p.parse_args()
     path=Path(args.db).resolve()
     if not path.is_file(): p.error("database missing")
-    c=sqlite3.connect(path.as_uri()+("?mode=rw" if args.apply else "?mode=ro"),uri=True)
-    try:
-        rows=list(reconcile(c))
-        if args.apply:
-            with c:
-                c.execute("""CREATE TABLE IF NOT EXISTS busx_reconciliation_candidates(
-                    source_id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL)""")
-                c.execute("DELETE FROM busx_reconciliation_candidates")
-                c.executemany("INSERT INTO busx_reconciliation_candidates VALUES(?,?,?)",
-                    ((r["source_id"],r["status"],json.dumps(r,ensure_ascii=False)) for r in rows))
-        print(json.dumps({"routes":len(rows),"status":dict(Counter(r["status"] for r in rows)),
-                          "results":rows},ensure_ascii=False))
-    finally:
-        c.close()
+    with writer_lock(path) if args.apply else nullcontext():
+        c=sqlite3.connect(path.as_uri()+("?mode=rw" if args.apply else "?mode=ro"),uri=True)
+        try:
+            rows=list(reconcile(c))
+            if args.apply:
+                with c:
+                    c.execute("""CREATE TABLE IF NOT EXISTS busx_reconciliation_candidates(
+                        source_id TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL)""")
+                    c.execute("DELETE FROM busx_reconciliation_candidates")
+                    c.executemany("INSERT INTO busx_reconciliation_candidates VALUES(?,?,?)",
+                        ((r["source_id"],r["status"],json.dumps(r,ensure_ascii=False)) for r in rows))
+            print(json.dumps({"routes":len(rows),"status":dict(Counter(r["status"] for r in rows)),
+                              "results":rows},ensure_ascii=False))
+        finally:
+            c.close()
 
 if __name__=="__main__":
     main()

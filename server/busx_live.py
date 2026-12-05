@@ -1,4 +1,6 @@
 """Internal live snapshot adapter; callers must resolve verified direction first."""
+from busx_backoff import Backoff
+from http.client import HTTPException
 import json
 import math
 import threading
@@ -18,6 +20,7 @@ def fetch_detail(source_id):
 class LiveCache:
     def __init__(self, getter=fetch_detail, clock=time.monotonic, wall=time.time):
         self.getter=getter
+        self.backoff=Backoff(clock)
         self.clock=clock
         self.wall=wall
         self.lock=threading.Lock()
@@ -50,7 +53,7 @@ class LiveCache:
             now=self.clock()
             if key in self.entries and now-self.entries[key][0]<self.ttl:
                 return self._result(key)
-            if key in self.inflight or now<self.retry.get(key,0):
+            if self.backoff.active() or key in self.inflight or now<self.retry.get(key,0):
                 return self._result(key,"refresh_pending")
             if not self.slots.acquire(blocking=False):
                 return self._result(key,"busy")
@@ -61,7 +64,12 @@ class LiveCache:
             actual=tuple((str(s["order"]),str(s["sId"])) for s in d["stations"]
                          if str(s["order"])!="999")
             if str(d["line"]["lineId"])!=source_id or actual!=key[1]:
-                raise ValueError("direction or stop sequence changed")
+                with self.lock:
+                    self.entries.pop(key,None)
+                    self.retry[key]=self.clock()+10
+                    if len(self.retry)>self.capacity:
+                        self.retry.pop(next(iter(self.retry)))
+                return {"status":"unavailable","vehicles":None,"arrivals":None,"error":"direction_changed"}
             if not isinstance(d["buses"],list): raise ValueError("invalid vehicles")
             buses=[]
             for v in d["buses"]:
@@ -80,7 +88,8 @@ class LiveCache:
                 result=self._result(key)
                 result["upstream_ms"]=round((self.clock()-started)*1000)
                 return result
-        except (OSError,ValueError,KeyError,TypeError,OverflowError):
+        except (HTTPException,OSError,AttributeError,ValueError,KeyError,TypeError,OverflowError) as exc:
+            self.backoff.observe(exc)
             with self.lock:
                 self.retry[key]=self.clock()+10
                 if len(self.retry)>self.capacity:
