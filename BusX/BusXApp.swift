@@ -170,8 +170,7 @@ struct RootView: View {
             .allowsHitTesting(selectedTab == 0)
             .accessibilityHidden(selectedTab != 0)
             NavigationStack(path: $searchPath) {
-                SearchPage(live: live, location: location, active: selectedTab == 1 && searchPath.isEmpty,
-                           followed: followed)
+                SearchPage(live: live, active: selectedTab == 1 && searchPath.isEmpty)
                     .navigationDestination(for: Destination.self, destination: destination)
             }
             .opacity(selectedTab == 1 ? 1 : 0)
@@ -389,22 +388,22 @@ private struct QueryPaper: View {
 
 private struct SearchPage: View {
     @ObservedObject var live: LiveSampleStore
-    @ObservedObject var location: LocationService
     let active: Bool
-    let followed: Set<String>
     @AppStorage("busSearchHistory") private var historyStorage = ""
     @State private var query = ""
     @State private var mode = 0
     @State private var results: TransitAPI.SearchResponse?
     @State private var error: String?
     @State private var loading = false
-    @State private var nearby: [TransitAPI.NearbyStop] = []
-    @State private var nearbyState = "定位后查询附近站点"
-    @State private var nearbyNonce = 0
     @FocusState private var focused: Bool
 
     private var keyword: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var history: [String] { historyStorage.split(separator: "\u{241F}").map(String.init) }
+    private func hasMatches(_ response: TransitAPI.SearchResponse) -> Bool {
+        let lines = response.lines.contains { $0.isSubway != true }
+        let stops = (response.stations ?? []).contains { $0.isSubway != true }
+        return (mode != 2 && lines) || (mode != 1 && stops)
+    }
     private func remember() {
         guard !keyword.isEmpty, !keyword.contains("\u{241F}") else { return }
         historyStorage = ([keyword] + history.filter { $0 != keyword }).prefix(6).joined(separator: "\u{241F}")
@@ -442,11 +441,11 @@ private struct SearchPage: View {
         }
         .background { QueryPaper() }
         .toolbar(.hidden, for: .navigationBar)
-        .task(id: "\(active)-\(keyword)") {
+        .task(id: "\(active)-\(mode)-\(keyword)") {
             guard active, !keyword.isEmpty else { return }
             let term = keyword
             let cached = live.localLookup(term)
-            results = cached; error = nil; loading = cached.lines.isEmpty
+            results = cached; error = nil; loading = !hasMatches(cached)
             do {
                 try await Task.sleep(nanoseconds: 650_000_000)
                 let value = try await live.lookup(term)
@@ -454,7 +453,7 @@ private struct SearchPage: View {
                 results = value; loading = false
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { self.error = cached.lines.isEmpty ? "查询失败，请重试" : nil; loading = false }
+                if !Task.isCancelled { self.error = !hasMatches(cached) ? "查询失败，请重试" : nil; loading = false }
             }
         }
     }
@@ -739,10 +738,13 @@ private struct QueryRoutePage: View {
                                         Circle().fill(endpoint ? orange : .white).frame(width: 12, height: 12)
                                             .overlay { Circle().stroke(orange, lineWidth: 1.5) }
                                     }.frame(width: 20, height: 40)
-                                    NavigationLink(value: Destination.route(lineID: d.id, label: route.originalName ?? route.name, stationID: station.sId, order: station.order)) {
-                                        Text(station.sn).font(.system(size: 17, weight: endpoint ? .semibold : .regular))
-                                    }.buttonStyle(.plain)
-                                        .foregroundStyle(endpoint ? orange : ink)
+                                    if index == d.stations.count - 1 {
+                                        Text(station.sn).font(.system(size: 17, weight: .semibold)).foregroundStyle(orange)
+                                    } else {
+                                        NavigationLink(value: Destination.route(lineID: d.id, label: route.originalName ?? route.name, stationID: station.sId, order: station.order)) {
+                                            Text(station.sn).font(.system(size: 17, weight: endpoint ? .semibold : .regular))
+                                        }.buttonStyle(.plain).foregroundStyle(endpoint ? orange : ink)
+                                    }
                                     Spacer()
                                     if endpoint {
                                         Text(index == 0 ? "起点" : "终点").font(.system(size: 12)).foregroundStyle(orange)
@@ -819,6 +821,7 @@ private struct DetailPage: View {
     @State private var nonce = 0
     @State private var expanded = false
     @State private var positionObserved: Date?
+    @State private var positionLineID: String?
     @State private var schedule: TransitAPI.DepartureReference?
 
     init(live: LiveSampleStore, routeKey: String, lineID: String, stationID: String?, order: Int?) {
@@ -867,7 +870,7 @@ private struct DetailPage: View {
     }
 
     private var ride: SavedRide? {
-        guard let route, let d = direction, let stop else { return nil }
+        guard let route, let d = direction, let stop, stop.id != d.stations.last?.id else { return nil }
         return SavedRide(lineID: d.id, label: route.originalName ?? route.name, stationID: stop.sId,
                          order: stop.order, stationName: stop.sn, destination: d.destination)
     }
@@ -883,7 +886,7 @@ private struct DetailPage: View {
         storage = SavedRide.encode(values)
     }
     private var validPositions: [Int] {
-        guard let positionObserved, now.timeIntervalSince(positionObserved) <= 90 else { return [] }
+        guard positionLineID == direction?.id, let positionObserved, now.timeIntervalSince(positionObserved) <= 90 else { return [] }
         return positions
     }
     var body: some View {
@@ -1003,7 +1006,7 @@ private struct DetailPage: View {
                                                 Spacer()
                                                 if validPositions.contains(station.order) { Image(systemName: "bus.fill").foregroundStyle(orange) }
                                             }.padding(9).background(station.id == stop?.id ? ShaoxingTheme.strip : .clear, in: RoundedRectangle(cornerRadius: 8))
-                                        }.buttonStyle(.plain)
+                                        }.buttonStyle(.plain).disabled(station.id == d.stations.last?.id)
                                     }
                                 }
                             }
@@ -1015,7 +1018,11 @@ private struct DetailPage: View {
                     if route.directions.count > 1 {
                         Divider().frame(height: 30)
                         detailAction("切换方向", "arrow.left.arrow.right") {
-                            if let next = route.directions.first(where: { $0.id != lineID }) { lineID = next.id; expanded = true }
+                            if let index = route.directions.firstIndex(where: { $0.id == lineID }) {
+                                lineID = route.directions[(index + 1) % route.directions.count].id
+                                positions = []; positionObserved = nil; positionLineID = nil
+                                realtime = nil; observed = nil; expanded = true
+                            }
                         }
                     }
                     Divider().frame(height: 30)
@@ -1090,6 +1097,7 @@ private struct DetailPage: View {
                 let detail = try await live.currentDetail(lineID: d.id)
                 try Task.checkCancellation()
                 positions = detail.line?.lineId == d.id ? Array(Set((detail.buses ?? []).compactMap { $0.order })).sorted() : []
+                positionLineID = detail.line?.lineId
                 positionObserved = Date()
             } catch { if Task.isCancelled { return }; positions = [] }
             if let target {
