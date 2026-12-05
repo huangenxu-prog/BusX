@@ -86,13 +86,24 @@ def govern(c, apply=False, current=None):
             stations[oid].append((bid, norm(name)))
         groups = defaultdict(lambda: defaultdict(set))
         flags = defaultdict(set)
+        normalized_ids = defaultdict(Counter)
         for oid, raw in c.execute("SELECT segment_id,payload FROM official_relations"):
             try:
                 r = json.loads(raw)
                 pos = int(str(r["station_number"]))
                 if not 1 <= pos < 999:
                     raise ValueError()
-                groups[oid][pos].add((str(r.get("station_id") or ""), norm(r["station_name"])))
+                raw_id = str(r.get("station_id") or "")
+                label = norm(r["station_name"])
+                st = raw_id.strip()
+                # Normalize only an otherwise unresolved relation ID with an exact
+                # canonical catalog identity and name. Never rewrite source rows.
+                if (st != raw_id and raw_id not in stations and st not in ("", "0", "999")
+                        and stations.get(st) == [("2026"+st, label)]):
+                    normalized_ids[oid][(raw_id, st)] += 1
+                else:
+                    st = raw_id
+                groups[oid][pos].add((st, label))
             except (ValueError, TypeError, KeyError, AttributeError):
                 flags[oid].add("invalid_relation")
         claims = defaultdict(set)
@@ -104,6 +115,10 @@ def govern(c, apply=False, current=None):
             evidence = {"segment_id": sid, "official_segment_id": oid, "official_line_id": line_oid,
                         "line_id":line_id, "name":name, "source_ids": [], "reasons": []}
             reports.append(evidence)
+            if normalized_ids[oid] and not revision:
+                evidence["normalized_station_ids"] = [
+                    {"raw_id": raw, "canonical_id": st, "records": count}
+                    for (raw, st), count in sorted(normalized_ids[oid].items())]
             if revision and revision.get("operating_status")=="retired":
                 evidence.update(official_revision=revision,revision_sha256=digest(revision),
                                 reasons=["official_retirement"])

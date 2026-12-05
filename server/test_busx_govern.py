@@ -75,6 +75,49 @@ class GovernanceTests(unittest.TestCase):
         self.c.commit()
         self.assertIn("official_identity",self.row()["reasons"])
 
+    def test_relation_id_whitespace_recovery_preserves_raw(self):
+        self.empty()
+        self.c.execute("DELETE FROM official_relations")
+        self.add_rel(1," 101 ","甲")
+        self.add_rel(1,"101","甲")
+        self.add_rel(2,"102 ","乙")
+        original=list(self.c.execute("SELECT * FROM official_relations"))
+        preview=self.row()
+        self.assertEqual(preview["decision"],"recover")
+        self.assertEqual(preview["stations"],[A,B])
+        self.assertEqual(len(preview["normalized_station_ids"]),2)
+        self.assertEqual(self.row(True)["decision"],"recover")
+        self.assertEqual(list(self.c.execute("SELECT * FROM official_relations")),original)
+        self.assertEqual(self.row(True)["decision"],"confirmed")
+
+    def test_relation_id_whitespace_name_conflict_preserved(self):
+        self.empty()
+        self.c.execute("DELETE FROM official_relations")
+        self.add_rel(1,"102 ","甲")
+        self.add_rel(2,"102","乙")
+        r=self.row()
+        self.assertEqual(r["decision"],"review")
+        self.assertNotIn("normalized_station_ids",r)
+
+    def test_relation_id_whitespace_existing_raw_identity_preserved(self):
+        self.empty()
+        self.c.execute("DELETE FROM official_relations")
+        self.c.execute("INSERT INTO busx_stations VALUES('101 ','2026101 ','甲',29.9,120.6)")
+        self.add_rel(1,"101 ","甲")
+        self.add_rel(2,"102","乙")
+        r=self.row()
+        self.assertNotIn("normalized_station_ids",r)
+        self.assertEqual(r["stations"],["2026101 ",B])
+
+    def test_relation_id_whitespace_does_not_merge_distinct_ids(self):
+        self.empty()
+        self.c.execute("DELETE FROM official_relations")
+        self.c.execute("INSERT INTO busx_stations VALUES('001','2026001','甲',29.9,120.6)")
+        self.add_rel(1,"101 ","甲")
+        self.add_rel(1,"001 ","甲")
+        self.add_rel(2,"102 ","乙")
+        self.assertEqual(self.row()["decision"],"review")
+
     def test_loop_and_repeated_occurrence(self):
         self.empty()
         self.detail["stations"].append(dict(self.detail["stations"][0],order=3))
