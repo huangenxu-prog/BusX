@@ -33,7 +33,7 @@ jobs:
           done
           icon=BusX/Assets.xcassets/AppIcon.appiconset/AppIcon.png
           test -f Design/BusX-AppIcon.png
-          test "$(shasum -a 256 Design/BusX-AppIcon.png | cut -d ' ' -f 1)" = 547ba36aeaba37ec2f25ad90c390ecd1f41272d58fe3fe73631c1c0c2d1f4dfa
+          test "$(git hash-object Design/BusX-AppIcon.png)" = e76261df352162187c03d3ed47c93412d3ae657a
           cp Design/BusX-AppIcon.png "$icon"
           cmp Design/BusX-AppIcon.png "$icon"
           echo "Verified exact prepared user-approved icon"
