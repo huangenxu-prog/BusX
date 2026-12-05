@@ -100,6 +100,24 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
 }
 
+
+private struct SavedRide: Codable, Hashable, Identifiable {
+    let lineID: String
+    let label: String
+    let stationID: String
+    let order: Int
+    let stationName: String
+    let destination: String
+    var id: String { "\(lineID)|\(stationID)|\(order)" }
+    static func decode(_ raw: String) -> [SavedRide] {
+        (try? JSONDecoder().decode([SavedRide].self, from: Data(raw.utf8))) ?? []
+    }
+    static func encode(_ values: [SavedRide]) -> String {
+        guard let data = try? JSONEncoder().encode(values) else { return "[]" }
+        return String(decoding: data, as: UTF8.self)
+    }
+}
+
 private enum Destination: Hashable {
     case directory
     case queryRoute(lineID: String, label: String)
@@ -135,7 +153,7 @@ struct RootView: View {
             QueryRoutePage(live: live, lineID: lineID, label: label)
         case let .route(lineID, label, stationID, order):
             RouteLoader(live: live, lineID: lineID, label: label, stationID: stationID,
-                        order: order, followed: followed, toggle: toggle)
+                        order: order)
         case let .stop(name, physicalID, namesakeID):
             StopPage(live: live, name: name, physicalID: physicalID, namesakeID: namesakeID)
         }
@@ -160,7 +178,7 @@ struct RootView: View {
             .allowsHitTesting(selectedTab == 1)
             .accessibilityHidden(selectedTab != 1)
             NavigationStack(path: $followPath) {
-                FollowPage(live: live, followed: followed, toggle: toggle, openSearch: { selectedTab = 1 })
+                FollowPage(openSearch: { selectedTab = 1; searchPath = [] })
                     .navigationDestination(for: Destination.self, destination: destination)
             }
             .opacity(selectedTab == 2 ? 1 : 0)
@@ -474,38 +492,48 @@ private struct SearchPage: View {
 
 private func routeColor(_ name: String) -> Color { ShaoxingTheme.green }
 
+
 private struct FollowPage: View {
-    @ObservedObject var live: LiveSampleStore
-    let followed: Set<String>
-    let toggle: (String) -> Void
+    @AppStorage("busxSavedRidesV2") private var storage = "[]"
     let openSearch: () -> Void
+    private var rides: [SavedRide] { SavedRide.decode(storage) }
     var body: some View {
         VStack(spacing: 10) {
-            HomeHeader(dataStatus: "关注", stationTitle: "我的关注", showsSchedule: false)
+            HomeHeader(dataStatus: "", stationTitle: "我的关注", showsSchedule: false)
                 .padding(.horizontal, 20)
             ScrollView {
                 VStack(spacing: 10) {
-                    if followed.isEmpty {
-                        ContentUnavailableView("暂无关注线路", systemImage: "star")
+                    if rides.isEmpty {
+                        ContentUnavailableView("暂无关注公交", systemImage: "star", description: Text("选择乘车站和方向后添加关注"))
                     }
-                    ForEach(LiveSampleStore.sampleRoutes.filter { followed.contains($0) } + followed.subtracting(LiveSampleStore.sampleRoutes).sorted(), id: \.self) { id in
+                    ForEach(rides) { ride in
                         Surface {
-                            HStack(spacing: 12) {
-                                Text(presentationRouteName(LiveSampleStore.name(id)))
-                                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.followedRoute, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
-                                if let route = live.routes.first(where: { $0.id == id }), let d = route.directions.first {
-                                    NavigationLink(value: Destination.route(lineID: d.id, label: route.name, stationID: nil, order: nil)) {
-                                        VStack(alignment: .leading) {
-                                            ForEach(route.directions) { dir in Text("往 " + dir.destination).font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(ink) }
-                                        }
-                                    }.buttonStyle(.plain)
-                                }
-                                Spacer()
-                                Button("取消关注") { toggle(id) }.font(.system(size: ShaoxingTheme.TypeSize.subheadline)).buttonStyle(.bordered)
+                            HStack(spacing: 10) {
+                                NavigationLink(value: Destination.route(lineID: ride.lineID, label: ride.label, stationID: ride.stationID, order: ride.order)) {
+                                    HStack(spacing: 10) {
+                                        Text(presentationRouteName(ride.label))
+                                            .font(ShaoxingTheme.serif(24, weight: .bold)).foregroundStyle(orange)
+                                            .frame(minWidth: 68, alignment: .leading)
+                                        Rectangle().fill(edge).frame(width: 1)
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            Text("往 " + ride.destination).font(.system(size: 16, weight: .semibold)).foregroundStyle(ink)
+                                            Text("乘车站：" + ride.stationName).font(.system(size: 13)).foregroundStyle(muted)
+                                        }.frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }.buttonStyle(.plain)
+                                Button {
+                                    storage = SavedRide.encode(rides.filter { $0.id != ride.id })
+                                } label: {
+                                    Text("取消关注").font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(orange).padding(.horizontal, 10).padding(.vertical, 8)
+                                        .background(orange.opacity(0.12), in: Capsule())
+                                }.buttonStyle(.plain)
                             }
                         }
                     }
-                    Button("查询并添加线路", action: openSearch).buttonStyle(.borderedProminent)
+                    Button("查询并添加线路", action: openSearch)
+                        .font(.system(size: 17, weight: .medium)).padding(.horizontal, 18).padding(.vertical, 10)
+                        .foregroundStyle(.white).background(orange, in: Capsule()).buttonStyle(.plain)
                 }.padding(.horizontal, ShaoxingTheme.Space.listInset)
             }
         }
@@ -529,6 +557,7 @@ private struct StopPage: View {
         }
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle("站点详情").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SealStamp().scaleEffect(0.7) } }
         .task(id: retry) {
             loadFailed = false
             do { detail = try await live.platforms(physicalID: physicalID, namesakeID: namesakeID) }
@@ -598,8 +627,11 @@ private struct StopLineLink: View {
         NavigationLink(value: target) {
             HStack {
                 Text(verbatim: presentationRouteName(line.name)).font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundColor(orange).padding(.horizontal, 10).padding(.vertical, 6).background(orange.opacity(0.09), in: Capsule())
-                Text(verbatim: destinationText).foregroundColor(orange)
-                Spacer()
+                Text(verbatim: destinationText).foregroundColor(ink)
+                Spacer(minLength: 4)
+                if let first = line.firstTime, let last = line.lastTime {
+                    Text("头 \(first) 末 \(last)").font(.system(size: 11)).foregroundStyle(muted)
+                }
                 Image(systemName: "chevron.right").foregroundColor(muted)
             }.padding(.vertical, 6)
         }.buttonStyle(.plain)
@@ -659,7 +691,9 @@ private struct QueryRoutePage: View {
                                         Circle().fill(endpoint ? orange : .white).frame(width: 12, height: 12)
                                             .overlay { Circle().stroke(orange, lineWidth: 1.5) }
                                     }.frame(width: 20, height: 40)
-                                    Text(station.sn).font(.system(size: 17, weight: endpoint ? .semibold : .regular))
+                                    NavigationLink(value: Destination.route(lineID: d.id, label: route.originalName ?? route.name, stationID: station.sId, order: station.order)) {
+                                        Text(station.sn).font(.system(size: 17, weight: endpoint ? .semibold : .regular))
+                                    }.buttonStyle(.plain)
                                         .foregroundStyle(endpoint ? orange : ink)
                                     Spacer()
                                     if endpoint {
@@ -679,6 +713,7 @@ private struct QueryRoutePage: View {
         }
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle("公交线路").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { SealStamp().scaleEffect(0.7) } }
         .task(id: retry) {
             failed = false
             do { key = try await live.loadRoute(lineID: lineID, label: label) }
@@ -693,8 +728,6 @@ private struct RouteLoader: View {
     let label: String
     let stationID: String?
     let order: Int?
-    let followed: Set<String>
-    let toggle: (String) -> Void
     @State private var key: String?
     @State private var failure = false
     @State private var retry = 0
@@ -702,7 +735,7 @@ private struct RouteLoader: View {
         Group {
             if let key {
                 DetailPage(live: live, routeKey: key, lineID: lineID, stationID: stationID,
-                           order: order, followed: followed.contains(key), toggle: { toggle(key) })
+                           order: order)
             } else if failure {
                 Button("线路加载失败，重试") { retry += 1 }.padding()
             } else { ProgressView("正在加载线路") }
@@ -726,10 +759,9 @@ private struct DetailPage: View {
     let initialLineID: String
     let initialStationID: String?
     let initialOrder: Int?
-    let toggle: () -> Void
+    @AppStorage("busxSavedRidesV2") private var storage = "[]"
     @Environment(\.scenePhase) private var scenePhase
     @State private var lineID: String
-    @State private var following: Bool
     @State private var manual: [String: String] = [:]
     @State private var positions: [Int] = []
     @State private var realtime: TransitAPI.Realtime?
@@ -737,21 +769,25 @@ private struct DetailPage: View {
     @State private var now = Date()
     @State private var updateStatus = "正在更新"
     @State private var nonce = 0
+    @State private var expanded = false
+    @State private var positionObserved: Date?
 
-    init(live: LiveSampleStore, routeKey: String, lineID: String, stationID: String?, order: Int?,
-         followed: Bool, toggle: @escaping () -> Void) {
+    init(live: LiveSampleStore, routeKey: String, lineID: String, stationID: String?, order: Int?) {
         self.live = live; self.routeKey = routeKey; self.initialLineID = lineID
-        self.initialStationID = stationID; self.initialOrder = order; self.toggle = toggle
-        _lineID = State(initialValue: lineID); _following = State(initialValue: followed)
+        self.initialStationID = stationID; self.initialOrder = order
+        _lineID = State(initialValue: lineID)
     }
     private var route: BusRoute? { live.routes.first { $0.id == routeKey } }
-    private var direction: Direction? { route?.directions.first { $0.id == lineID } ?? route?.directions.first }
+    private var direction: Direction? { route?.directions.first { $0.id == lineID } }
     private var stop: TransitAPI.Station? {
         guard let d = direction else { return nil }
         if let id = manual[d.id], let found = d.stations.first(where: { $0.id == id }) { return found }
         if d.id == initialLineID, let initialStationID,
            let found = d.stations.first(where: { $0.sId == initialStationID && (initialOrder == nil || $0.order == initialOrder) }) { return found }
-        return live.selectedStop(lineID: d.id)
+        if d.id == initialLineID { return nil }
+        guard let initial = route?.directions.first(where: { $0.id == initialLineID })?.stations.first(where: { $0.sId == initialStationID && (initialOrder == nil || $0.order == initialOrder) }) else { return nil }
+        let matches = d.stations.filter { $0.sn == initial.sn }
+        return matches.count == 1 ? matches.first : nil
     }
     private var arrivals: [Int] {
         guard let realtime, realtime.realData, let observed,
@@ -770,99 +806,140 @@ private struct DetailPage: View {
     private var taskKey: String {
         "\(scenePhase)-\(direction?.id ?? "")-\(stop?.id ?? "")-\(nonce)"
     }
+
+    private var ride: SavedRide? {
+        guard let route, let d = direction, let stop else { return nil }
+        return SavedRide(lineID: d.id, label: route.originalName ?? route.name, stationID: stop.sId,
+                         order: stop.order, stationName: stop.sn, destination: d.destination)
+    }
+    private var following: Bool {
+        guard let ride else { return false }
+        return SavedRide.decode(storage).contains { $0.id == ride.id }
+    }
+    private func toggleRide() {
+        guard let ride else { expanded = true; return }
+        var values = SavedRide.decode(storage)
+        if values.contains(where: { $0.id == ride.id }) { values.removeAll { $0.id == ride.id } }
+        else { values.append(ride) }
+        storage = SavedRide.encode(values)
+    }
+    private var validPositions: [Int] {
+        guard let positionObserved, now.timeIntervalSince(positionObserved) <= 90 else { return [] }
+        return positions
+    }
     var body: some View {
-        VStack(spacing: 9) {
+        VStack(spacing: 8) {
             if let route, let d = direction {
-                VStack(alignment: .leading, spacing: 6) {
-                    RouteCardView(route: ShaoxingRouteItem(
-                        id: d.id, routeName: presentationRouteName(route.originalName ?? route.name),
-                        destination: d.displayDestination(routeName: route.name),
-                        arrival: arrivals.first, next: arrivals.dropFirst().first,
-                        first: d.first, last: d.last, fare: d.fare,
-                        arrivalStatus: stop == nil ? "请选择站点" : updateStatus))
-                    HStack(spacing: 5) {
-                        Image(systemName: "mappin.and.ellipse").foregroundStyle(ShaoxingTheme.green)
-                        Text("乘车站：" + (stop?.sn ?? "未匹配，请选择站点"))
-                            .font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(ink)
-                        Spacer(minLength: 0)
-                    }
-                }.padding(.horizontal, ShaoxingTheme.Space.listInset)
-                HStack(spacing: 5) {
-                    ForEach(route.directions) { dir in
-                        Button { lineID = dir.id } label: {
-                            Text("往 " + dir.displayDestination(routeName: route.name))
-                                .font(.system(size: ShaoxingTheme.TypeSize.directionButton, weight: .semibold))
-                                .lineLimit(2).minimumScaleFactor(0.8)
-                                .foregroundStyle(lineID == dir.id ? orange : ink)
-                                .frame(maxWidth: .infinity, minHeight: 42)
-                                .background(lineID == dir.id ? orange.opacity(0.10) : .clear, in: Capsule())
-                        }.buttonStyle(.plain)
-                    }
-                }.padding(4).background(.white, in: Capsule()).padding(.horizontal, 8)
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("线路站点").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
-                        Text("（共 \(d.stations.count) 站）").font(.system(size: ShaoxingTheme.TypeSize.subheadline))
-                        Spacer(minLength: 4)
-                    }.padding(14)
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            LazyVStack(spacing: 0) {
-                                ForEach(d.stations) { station in
-                                    let selected = station.id == stop?.id
-                                    Button { manual[d.id] = station.id } label: {
-                                        HStack(spacing: 12) {
-                                            ZStack {
-                                                Rectangle().fill(edge).frame(width: 2)
-                                                Circle().fill(selected ? orange : .white).frame(width: 12, height: 12)
-                                                    .overlay { Circle().stroke(selected ? orange : muted, lineWidth: 2) }
-                                            }.frame(width: 23, height: 44)
-                                            Text(station.sn).font(.system(size: ShaoxingTheme.TypeSize.stationRow, weight: selected ? .bold : .regular))
-                                                .foregroundStyle(selected ? orange : ink)
-                                            Spacer(minLength: 2)
-                                            if positions.contains(station.order) {
-                                                Image(systemName: "bus.fill").foregroundStyle(ShaoxingTheme.green)
-                                            }
-                                        }
-                                        .padding(.horizontal, 9)
-                                        .background(selected ? orange.opacity(0.09) : Color.clear, in: RoundedRectangle(cornerRadius: 8))
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .id(station.id)
-                                    .contextMenu {
-                                        Button("恢复默认乘车站") { manual[d.id] = nil; nonce += 1 }
-                                    }
+                ScrollView {
+                    VStack(spacing: 10) {
+                        Surface {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Label(presentationRouteName(route.originalName ?? route.name), systemImage: "bus.fill")
+                                    .font(.system(size: 28, weight: .bold)).foregroundStyle(ink)
+                                HStack(alignment: .top) {
+                                    Label("往 " + d.destination, systemImage: "arrow.right").font(.system(size: 17, weight: .semibold))
+                                    Spacer(minLength: 4)
+                                    Text("票价：" + d.fare).font(.system(size: 13)).foregroundStyle(ShaoxingTheme.goldText)
+                                        .padding(.horizontal, 9).padding(.vertical, 4).background(ShaoxingTheme.gold, in: Capsule())
                                 }
-                            }.padding(.horizontal, 8)
-                        }
-                        .task(id: d.id) {
-                            if let id = stop?.id {
-                                try? await Task.sleep(nanoseconds: 120_000_000)
-                                if !Task.isCancelled { proxy.scrollTo(id, anchor: .center) }
+                                Label("乘车站：" + (stop?.sn ?? "请选择站点"), systemImage: "mappin.and.ellipse")
+                                    .font(.system(size: 17, weight: .semibold)).foregroundStyle(orange)
+                                    .frame(maxWidth: .infinity, alignment: .leading).padding(9)
+                                    .background(ShaoxingTheme.strip, in: RoundedRectangle(cornerRadius: 12))
                             }
                         }
-                    }
+                        HStack(spacing: 14) {
+                            arrivalColumn("下一辆", value: arrivals.first, primary: true)
+                            Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 64)
+                            arrivalColumn("再下一辆", value: arrivals.dropFirst().first, primary: false)
+                        }.padding(18).background(orange, in: RoundedRectangle(cornerRadius: 20))
+                        Surface {
+                            HStack {
+                                serviceMetric("头班", value: d.first, icon: "clock")
+                                Divider()
+                                serviceMetric("末班", value: d.last, icon: "clock")
+                                Divider()
+                                serviceMetric("票价", value: d.fare, icon: "circle.stack")
+                            }
+                        }
+                        Surface {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack {
+                                    Label("发车时刻表", systemImage: "calendar").font(.system(size: 19, weight: .bold))
+                                    Spacer()
+                                    Text("往 " + d.destination).font(.system(size: 13, weight: .medium)).foregroundStyle(orange)
+                                }
+                                Divider()
+                                Text("始发站：" + (d.stations.first?.sn ?? "—")).font(.system(size: 14)).foregroundStyle(muted)
+                                Text("暂无已核实的完整发车时刻表").font(.system(size: 15)).foregroundStyle(muted)
+                            }
+                        }
+                        Surface {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Label("车辆运行", systemImage: "steeringwheel").font(.system(size: 19, weight: .bold))
+                                if let stop, let order = validPositions.filter({ $0 <= stop.order }).max(),
+                                   let vehicleStation = d.stations.first(where: { $0.order == order }) {
+                                    Text("车辆位置参考：" + vehicleStation.sn).font(.system(size: 14)).foregroundStyle(orange)
+                                    let nearby = d.stations.filter { $0.order >= max(d.stations.first?.order ?? 0, order - 1) && $0.order <= min(stop.order + 1, order + 3) }
+                                    HStack(alignment: .top, spacing: 0) {
+                                        ForEach(nearby) { station in
+                                            VStack(spacing: 5) {
+                                                Image(systemName: station.order == order ? "bus.fill" : "circle.fill")
+                                                    .font(.system(size: station.order == order ? 19 : 10)).frame(height: 24)
+                                                    .foregroundStyle(station.order == order || station.id == stop.id ? orange : muted)
+                                                Rectangle().fill(edge).frame(height: 2)
+                                                Text(station.sn).font(.system(size: 12, weight: station.id == stop.id ? .bold : .regular))
+                                                    .foregroundStyle(station.id == stop.id ? orange : ink)
+                                            }.frame(maxWidth: .infinity)
+                                        }
+                                    }
+                                } else {
+                                    Text("暂无可靠车辆位置").font(.system(size: 15)).foregroundStyle(muted)
+                                }
+                            }
+                        }
+                        Surface {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Button {
+                                    expanded.toggle()
+                                } label: {
+                                    HStack {
+                                        Label("线路站点", systemImage: "list.bullet").font(.system(size: 19, weight: .bold))
+                                        Text("（共 \(d.stations.count) 站）").font(.system(size: 15))
+                                        Spacer()
+                                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                    }.foregroundStyle(ink)
+                                }.buttonStyle(.plain)
+                                if expanded {
+                                    ForEach(d.stations) { station in
+                                        Button { manual[d.id] = station.id } label: {
+                                            HStack(spacing: 10) {
+                                                Circle().fill(station.id == stop?.id ? orange : .white).frame(width: 12, height: 12)
+                                                    .overlay { Circle().stroke(orange, lineWidth: 1.5) }
+                                                Text(station.sn).foregroundStyle(station.id == stop?.id ? orange : ink)
+                                                Spacer()
+                                                if validPositions.contains(station.order) { Image(systemName: "bus.fill").foregroundStyle(orange) }
+                                            }.padding(9).background(station.id == stop?.id ? ShaoxingTheme.strip : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }.padding(.horizontal, ShaoxingTheme.Space.listInset).padding(.bottom, 6)
                 }
-                .background(.white, in: RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius)
-                        .strokeBorder(edge, lineWidth: 1)
-                }
-                .padding(.horizontal, ShaoxingTheme.Space.listInset)
                 HStack {
                     detailAction("刷新", "arrow.clockwise") { nonce += 1 }
-                    detailAction("切换方向", "arrow.left.arrow.right") {
-                        if let next = route.directions.first(where: { $0.id != lineID }) { lineID = next.id }
+                    if route.directions.count > 1 {
+                        Divider().frame(height: 30)
+                        detailAction("切换方向", "arrow.left.arrow.right") {
+                            if let next = route.directions.first(where: { $0.id != lineID }) { lineID = next.id }
+                        }
                     }
-                    detailAction(following ? "已关注" : "关注", following ? "star.fill" : "star") {
-                        toggle(); following.toggle()
-                    }
-                }.padding(6)
-                    .background(.white, in: Capsule())
-                    .overlay { Capsule().strokeBorder(ShaoxingTheme.stationBorder, lineWidth: 1) }
-                    .padding(.horizontal, ShaoxingTheme.Space.tabInset)
-                    .padding(.bottom, 3)
+                    Divider().frame(height: 30)
+                    detailAction(following ? "取消关注" : "关注", following ? "star.fill" : "star") { toggleRide() }
+                }.padding(6).background(.white, in: Capsule())
+                    .overlay { Capsule().strokeBorder(edge, lineWidth: 1) }
+                    .padding(.horizontal, ShaoxingTheme.Space.tabInset).padding(.bottom, 3)
             } else {
                 ContentUnavailableView("线路数据暂不可用", systemImage: "bus")
             }
@@ -870,7 +947,30 @@ private struct DetailPage: View {
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle(presentationRouteName(route?.name ?? LiveSampleStore.name(routeKey)))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { toggleRide() } label: { Image(systemName: following ? "star.fill" : "star").foregroundStyle(orange) }
+                    .accessibilityLabel(following ? "取消关注" : "关注")
+            }
+        }
         .task(id: taskKey) { await poll() }
+    }
+    private func arrivalColumn(_ title: String, value: Int?, primary: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(value.map(String.init) ?? "—").font(.system(size: 39, weight: .bold, design: .rounded))
+                if value != nil { Text("分钟").font(.system(size: 17, weight: .semibold)) }
+            }.foregroundStyle(primary ? ShaoxingTheme.gold : .white)
+            Text(value == nil ? (stop == nil ? "请选择站点" : updateStatus) : "预计到站")
+                .font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    private func serviceMetric(_ title: String, value: String, icon: String) -> some View {
+        VStack(spacing: 5) {
+            Label(title, systemImage: icon).font(.system(size: 15)).foregroundStyle(orange)
+            Text(value).font(.system(size: 18, weight: .semibold)).foregroundStyle(ink)
+        }.frame(maxWidth: .infinity)
     }
     private func detailAction(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -883,21 +983,22 @@ private struct DetailPage: View {
     private func poll() async {
         guard scenePhase == .active, let d = direction else { return }
         now = Date()
-        if realtime?.line?.lineId != d.id || realtime?.targetOrder != stop?.order { positions = []; realtime = nil; observed = nil }
+        if realtime?.line?.lineId != d.id || realtime?.targetOrder != stop?.order { positions = []; positionObserved = nil; realtime = nil; observed = nil }
         updateStatus = "正在更新"
         let target = stop
         while !Task.isCancelled {
             do {
                 let detail = try await live.currentDetail(lineID: d.id)
                 try Task.checkCancellation()
-                positions = Array(Set((detail.buses ?? []).compactMap { $0.order })).sorted()
+                positions = detail.line?.lineId == d.id ? Array(Set((detail.buses ?? []).compactMap { $0.order })).sorted() : []
+                positionObserved = Date()
             } catch { if Task.isCancelled { return }; positions = [] }
             if let target {
                 do {
                     let rt = try await live.refreshDirection(lineID: d.id, station: target)
                     try Task.checkCancellation()
                     realtime = rt; observed = Date(); now = Date()
-                    updateStatus = "暂无到站预测"
+                    updateStatus = "勿晓得"
                 } catch {
                     if Task.isCancelled { return }
                     realtime = nil; observed = nil; updateStatus = "更新失败"
