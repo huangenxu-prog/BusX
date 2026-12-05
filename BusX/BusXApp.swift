@@ -405,11 +405,19 @@ private struct QueryPaper: View {
                     let y = 105 + CGFloat(i) * 1.8
                     let opacity = max(0.012,0.10-Double(i)*0.0038)
                     for j in 0..<5 {
-                        let x = CGFloat(j*83 + (i*17+j*9)%24)-10
-                        let w = CGFloat(30+(i*13+j*19)%54)
-                        var ripple = Path(); ripple.move(to:p(x,y))
-                        ripple.addQuadCurve(to:p(min(390,x+w),y+0.4),control:p(x+w/2,y-0.9))
-                        stroke(ripple,opacity,0.8)
+                        let offset: Int = (i * 17 + j * 9) % 24
+                        let startX: Int = j * 83 + offset - 10
+                        let widthOffset: Int = (i * 13 + j * 19) % 54
+                        let x: CGFloat = CGFloat(startX)
+                        let w: CGFloat = CGFloat(30 + widthOffset)
+                        let endX: CGFloat = min(CGFloat(390), x + w)
+                        let controlX: CGFloat = x + w / 2
+                        let endY: CGFloat = y + 0.4
+                        let controlY: CGFloat = y - 0.9
+                        var ripple = Path()
+                        ripple.move(to: p(x, y))
+                        ripple.addQuadCurve(to: p(endX, endY), control: p(controlX, controlY))
+                        stroke(ripple, opacity, 0.8)
                     }
                 }
             }.frame(height: 138).padding(.bottom, 12)
