@@ -29,9 +29,7 @@ struct StationBoardEntry: Codable, Hashable {
         var unique: [String: Self] = [:]
         var ambiguous = Set<String>()
         // Prefer the selected physical platform if a direction appears twice.
-        let platforms = detail.stations.sorted { a, b in
-            (a.sId == selectedID ? 0 : 1) < (b.sId == selectedID ? 0 : 1)
-        }
+        let platforms = detail.stations.filter { $0.sId == selectedID }
         for platform in platforms {
             for line in platform.lines ?? [] {
                 guard !line.lineId.isEmpty, !line.name.isEmpty else { continue }
@@ -97,6 +95,14 @@ final class StationBoardStore: ObservableObject {
     @Published private(set) var selectedID: String?
     @Published private(set) var revision = 0
     private var manualID: String?
+    var distanceText: String {
+        guard let d = nearby.first(where: { $0.id == selectedID })?.distance, d.isFinite, d >= 0 else { return "距离待确认" }
+        return "离侬大概 \(Int(d.rounded())) 米"
+    }
+    func isOpposite(_ stop: TransitAPI.NearbyStop) -> Bool {
+        guard let selected = nearby.first(where: { $0.id == selectedID }), let group = selected.namesakeStId, !group.isEmpty else { return false }
+        return selected.id != stop.id && selected.sn == stop.sn && stop.namesakeStId == group && selected.physicalStId != stop.physicalStId
+    }
     private var rows: [StationBoardEntry] = []
     private var snapshots: [String: Snapshot] = [:]
     private var failures = Set<String>()
@@ -107,7 +113,7 @@ final class StationBoardStore: ObservableObject {
     private var fusionMode = false
     private var cacheURL: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(fusionMode ? "busx-fusion-station-v1.json" : "busx-current-station-v1.json")
+            .appendingPathComponent(fusionMode ? "busx-fusion-station-v1.json" : "busx-current-station-v2.json")
     }
 
     func select(_ id: String?) {
@@ -207,7 +213,7 @@ final class StationBoardStore: ObservableObject {
     func run(location: CLLocation?, live: LiveSampleStore) async {
         let id = UUID()
         token = id
-        setRows([]); snapshots = [:]; failures = []; routes = []
+        publish(Date())
         guard let location, location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 1500 else {
             nearby = []; selectedID = nil; stationTitle = "等待有效定位"
             status = "请开启定位或重新定位"; return
@@ -216,7 +222,7 @@ final class StationBoardStore: ObservableObject {
             status = "公交服务未配置"; return
         }
         fusionMode = api.fusionMode
-        stationTitle = "正在查找附近站台"; status = "正在加载本站公交"
+        if rows.isEmpty { stationTitle = "正在查找附近站台"; status = "稍微等些，马上就好！" }
         do {
             // Approximate coordinates are sent to the configured transit service.
             let lat = (location.coordinate.latitude * 10000).rounded() / 10000
@@ -233,6 +239,7 @@ final class StationBoardStore: ObservableObject {
                   let physical = selected.physicalStId else {
                 stationTitle = "附近无公交站"; status = "未找到可查询站台"; selectedID = nil; return
             }
+            if selectedID != selected.id { setRows([]); snapshots = [:]; failures = []; routes = [] }
             selectedID = selected.id
             stationTitle = selected.sn
             directory = live.directory
@@ -243,6 +250,7 @@ final class StationBoardStore: ObservableObject {
             try Task.checkCancellation()
             guard token == id else { return }
             let actual = StationBoardEntry.entries(detail, selectedID: selected.sId)
+            guard detail.stations.contains(where: { $0.sId == selected.sId }) else { throw TransitAPI.Failure.invalidStop }
             setRows(actual); publish(Date()); saveCache(selected)
             if actual.isEmpty { status = fusionMode ? "本站线路尚未覆盖" : "本站暂无公交线路"; return }
             while !Task.isCancelled && token == id {
@@ -259,7 +267,7 @@ final class StationBoardStore: ObservableObject {
         } catch is CancellationError {
         } catch {
             if !Task.isCancelled && token == id {
-                status = rows.isEmpty ? "本站查询失败，请重试" : "本站缓存 · 更新失败"
+                status = rows.isEmpty ? "哎呀，出问题哉，等些再试！" : "本站缓存 · 更新失败"
             }
         }
     }

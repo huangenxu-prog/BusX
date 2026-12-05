@@ -62,13 +62,15 @@ struct LocationSmoke {
         """
         let stationBoard = try decoder.decode(TransitAPI.StopDetail.self, from: Data(boardJSON.utf8))
         let rows = StationBoardEntry.entries(stationBoard, selectedID: "a")
-        precondition(rows.count == 3)
+        precondition(rows.count == 2)
         precondition(rows.contains { $0.name == "99" })
-        precondition(rows.first { $0.lineID == "r2" }?.target?.sId == "c")
-        precondition(rows.first { $0.lineID == "r2" }?.station == "西侧站")
+        precondition(!rows.contains { $0.lineID == "r2" })
+        let oppositeRows = StationBoardEntry.entries(stationBoard, selectedID: "c")
+        precondition(oppositeRows.count == 1 && oppositeRows.first?.target?.sId == "c")
+        precondition(StationBoardEntry.entries(stationBoard, selectedID: "unknown").isEmpty)
         let grouped = Dictionary(grouping: rows) { StationBoardEntry.groupKey($0, directory: []) }
         precondition(grouped.count == 2)
-        precondition(grouped.values.contains { $0.count == 2 })
+        precondition(grouped.values.allSatisfy { $0.count == 1 })
         print("PASS: station board includes unfollowed lines and groups only returned directions")
         print("PASS: opposite directions with different stop names/IDs, far location rejection, inaccurate fix rejection, line and stop decoding, fare, bus order (synthetic fixtures)")
     }

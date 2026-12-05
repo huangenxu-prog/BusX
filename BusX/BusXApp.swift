@@ -188,7 +188,6 @@ struct RootView: View {
             }
         }
         .onChange(of: location.revision) { _, _ in
-            board.resetForLocation()
             live.updateLocation(location.fix)
         }
         .task(id: "\(scenePhase)-\(location.revision)-\(board.revision)") {
@@ -233,18 +232,18 @@ private struct HomeView: View {
                                      return
                                  }
                              }
-                         })
+                         }, distanceText: board.distanceText)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $choosingStation) {
             NavigationStack {
                 List {
-                    Button("自动选择最近站台") { board.select(nil); choosingStation = false }
+                    Button("自动选择最近车站") { board.select(nil); choosingStation = false }
                     ForEach(board.nearby) { stop in
                         Button {
                             board.select(stop.id); choosingStation = false
                         } label: {
                             HStack {
-                                Text(stop.sn).foregroundStyle(ink)
+                                Text(board.isOpposite(stop) ? stop.sn + "（对面车站）" : stop.sn).foregroundStyle(ink)
                                 Spacer()
                                 if let distance = stop.distance, distance.isFinite {
                                     Text("约 \(Int(distance)) 米").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
@@ -256,7 +255,7 @@ private struct HomeView: View {
                 }
                 .scrollContentBackground(.hidden)
                 .background(ShaoxingTheme.paper)
-                .navigationTitle("选择当前站台")
+                .navigationTitle("换个车站")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -290,48 +289,19 @@ private struct HomeHeader: View {
     var stationTitle: String
     var showsSchedule: Bool = false
     var body: some View {
-        VStack(alignment: .leading, spacing: ShaoxingTheme.Space.titleGap) {
-            HStack(spacing: ShaoxingTheme.Space.titleGap) {
-                Text("我爱绍兴")
-                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.brand, weight: .bold))
-                    .tracking(ShaoxingTheme.TypeSize.brandTracking)
-                    .foregroundStyle(ink)
-                VStack(spacing: 0) {
-                    Text("绍")
-                    Text("兴")
-                }
-                .font(.system(size: ShaoxingTheme.TypeSize.seal, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(5)
-                .background(ShaoxingTheme.cinnabar, in: RoundedRectangle(cornerRadius: 3))
-                .accessibilityHidden(true)
-                Spacer(minLength: 0)
-            }
-            Text(stationTitle)
-                .font(.system(size: ShaoxingTheme.TypeSize.station, weight: .semibold))
-                .foregroundStyle(ink)
-            Text(dataStatus)
-                .font(.system(size: ShaoxingTheme.TypeSize.caption))
-                .foregroundStyle(muted)
-            if showsSchedule {
-                Text("首末班为始发时刻")
-                    .font(.system(size: ShaoxingTheme.TypeSize.caption))
-                    .foregroundStyle(muted)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, ShaoxingTheme.Space.headerTop)
-        .padding(.bottom, ShaoxingTheme.Space.titleGap)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(dataStatus).font(.system(size: 14, weight: .medium)).foregroundStyle(orange)
+            Text(stationTitle).font(.system(size: 36, weight: .bold, design: .serif))
+                .foregroundStyle(ink).padding(.trailing, 46)
+            Capsule().fill(arrivalRed).frame(width: 36, height: 4)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .topTrailing) { SealStamp().offset(x: -2, y: -6) }
+            .padding(.top, 8).padding(.bottom, 10)
     }
 }
 
 private extension Direction {
-    func displayDestination(routeName: String) -> String {
-        if routeName == "D1001" && destination.contains("鉴湖街道办事处") {
-            return "地铁栖湖站方向"
-        }
-        return destination
-    }
+    func displayDestination(routeName: String) -> String { destination }
 }
 
 private struct Surface<Content: View>: View {
@@ -340,7 +310,7 @@ private struct Surface<Content: View>: View {
     var body: some View {
         content.padding(ShaoxingTheme.Space.cardInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white, in: RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius))
+            .background(ShaoxingTheme.card, in: RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius))
             .overlay {
                 RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius)
                     .strokeBorder(edge, lineWidth: ShaoxingTheme.Space.borderWidth)
@@ -411,34 +381,6 @@ private struct SearchPage: View {
                                             HStack { Text(value); Spacer(); Image(systemName: "arrow.up.left") }
                                                 .font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(ink)
                                         }.buttonStyle(.plain)
-                                    }
-                                }
-                            }
-                        }
-                        Surface {
-                            NavigationLink(value: Destination.directory) {
-                                HStack {
-                                    Label("全市公交线路", systemImage: "list.bullet.rectangle").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold)).foregroundStyle(ink)
-                                    Spacer()
-                                    Text("已缓存 \(live.directory.count) 条").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
-                                    Image(systemName: "chevron.right").foregroundStyle(muted)
-                                }
-                            }.buttonStyle(.plain)
-                        }
-                        Surface {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Label("常用线路", systemImage: "star").font(.system(size: ShaoxingTheme.TypeSize.headline, weight: .semibold))
-                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 70), spacing: 8)], spacing: 8) {
-                                    ForEach(live.routes.filter { followed.contains($0.id) }) { route in
-                                        if let direction = route.directions.first {
-                                            NavigationLink(value: Destination.route(lineID: direction.id, label: route.name, stationID: nil, order: nil)) {
-                                                Text(presentationRouteName(route.name)).font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.frequentRoute, weight: .bold))
-                                                    .multilineTextAlignment(.center)
-                                                    .fixedSize(horizontal: false, vertical: true)
-                                                    .foregroundStyle(ShaoxingTheme.green).frame(maxWidth: .infinity).padding(.vertical, 10)
-                                                    .background(ShaoxingTheme.paleGreen, in: RoundedRectangle(cornerRadius: 9))
-                                            }.buttonStyle(.plain)
-                                        }
                                     }
                                 }
                             }
@@ -598,7 +540,7 @@ private struct FollowPage: View {
     let openSearch: () -> Void
     var body: some View {
         VStack(spacing: 10) {
-            HomeHeader(dataStatus: "我的关注", stationTitle: "常用公交", showsSchedule: false)
+            HomeHeader(dataStatus: "关注", stationTitle: "我的关注", showsSchedule: false)
                 .padding(.horizontal, 20)
             ScrollView {
                 VStack(spacing: 10) {
@@ -809,7 +751,7 @@ private struct DetailPage: View {
                             .font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(ink)
                         Spacer(minLength: 0)
                     }
-                    Text("首末班为始发时刻").font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(muted)
+                    Text("头班、末班为始发时刻").font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(muted)
                 }.padding(.horizontal, ShaoxingTheme.Space.listInset)
                 HStack(spacing: 5) {
                     ForEach(route.directions) { dir in
@@ -911,8 +853,10 @@ private struct DetailPage: View {
         }.buttonStyle(.plain)
     }
     private func poll() async {
-        positions = []; realtime = nil; observed = nil; updateStatus = "正在更新"
         guard scenePhase == .active, let d = direction else { return }
+        now = Date()
+        if realtime?.line?.lineId != d.id || realtime?.targetOrder != stop?.order { positions = []; realtime = nil; observed = nil }
+        updateStatus = "正在更新"
         let target = stop
         while !Task.isCancelled {
             do {

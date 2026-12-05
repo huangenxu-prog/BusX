@@ -3,16 +3,20 @@ import UIKit
 
 // MARK: - Design tokens (iOS 16+)
 enum ShaoxingTheme {
-    static let paper = Color(rgb: 0xF6F2E9)
-    static let headerTint = Color(rgb: 0xE6EEEA)
-    static let green = Color(rgb: 0x1F5C52)
+    static let paper = Color(rgb: 0xF7F2E8)
+    static let headerTint = Color(rgb: 0xEEF3EA)
+    static let green = Color(rgb: 0x1F6B57)
     static let cinnabar = Color(rgb: 0xB3261E)
     static let ink = Color(rgb: 0x1F2A27)
-    static let secondary = Color(rgb: 0x55605B)
-    static let paleGreen = Color(rgb: 0xE3EFEA)
-    static let stationBorder = Color(rgb: 0xDAD3C3)
-    static let cardBorder = Color(rgb: 0xE3DCCB)
+    static let secondary = Color(rgb: 0x5E6B66)
+    static let paleGreen = Color(rgb: 0xE4F1EC)
+    static let stationBorder = Color(rgb: 0xEBE3D1)
+    static let cardBorder = Color(rgb: 0xEBE3D1)
     static let white = Color.white
+    static let card = Color(rgb: 0xFFFDF8)
+    static let strip = Color(rgb: 0xEEF4EE)
+    static let gold = Color(rgb: 0xF6E9C6)
+    static let goldText = Color(rgb: 0x7A5A12)
 
     enum Space {
         static let headerHeight: CGFloat = 196
@@ -24,7 +28,7 @@ enum ShaoxingTheme {
         static let listInset: CGFloat = 16
         static let listGap: CGFloat = 12
         static let cardInset: CGFloat = 16
-        static let cardRadius: CGFloat = 18
+        static let cardRadius: CGFloat = 20
         static let cardGap: CGFloat = 7
         static let cardMinimumHeight: CGFloat = 124
         static let cardVerticalInset: CGFloat = 9
@@ -36,7 +40,7 @@ enum ShaoxingTheme {
         static let fareVertical: CGFloat = 6
         static let tabInset: CGFloat = 20
         static let tabBottom: CGFloat = 24
-        static let tabHeight: CGFloat = 62
+        static let tabHeight: CGFloat = 68
         static let tabRadius: CGFloat = 31
         static let tabInnerInset: CGFloat = 6
         static let tabTopGap: CGFloat = 8
@@ -105,61 +109,42 @@ struct ShaoxingRouteItem: Identifiable, Equatable {
 // MARK: - Background: native vector, no external image asset needed
 struct ShaoxingPaperBackground: View {
     var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .topTrailing) {
-                ShaoxingTheme.paper
-                LinearGradient(colors: [ShaoxingTheme.headerTint, ShaoxingTheme.paper],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: ShaoxingTheme.Space.headerHeight)
-                JiangnanSilhouette()
-                    .frame(width: min(proxy.size.width * 0.46, 200), height: 90)
-                    .padding(.top, 56)
-                    .opacity(0.22)
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        ZStack(alignment: .topTrailing) {
+            LinearGradient(colors: [ShaoxingTheme.headerTint, ShaoxingTheme.paper],
+                           startPoint: .top, endPoint: .init(x: 0.5, y: 0.32))
+                .background(ShaoxingTheme.paper)
+            HillsDecoration().frame(width: 230, height: 150)
+        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
-
-private struct JiangnanSilhouette: View {
+struct HillsDecoration: View {
     var body: some View {
-        Canvas { context, size in
-            let sx = size.width / 180
-            let sy = size.height / 90
-            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
-            func polygon(_ points: [(CGFloat, CGFloat)], color: Color) {
-                guard let first = points.first else { return }
-                var path = Path()
-                path.move(to: p(first.0, first.1))
-                for point in points.dropFirst() { path.addLine(to: p(point.0, point.1)) }
-                path.closeSubpath()
-                context.fill(path, with: .color(color))
-            }
-            let ink = ShaoxingTheme.green
-            var bridge = Path()
-            bridge.move(to: p(0, 67))
-            bridge.addQuadCurve(to: p(91, 67), control: p(45, 1))
-            bridge.addLine(to: p(91, 77))
-            bridge.addLine(to: p(0, 77))
-            bridge.closeSubpath()
-            context.fill(bridge, with: .color(ink))
-            var arch = Path()
-            arch.move(to: p(23, 77))
-            arch.addQuadCurve(to: p(69, 77), control: p(46, 31))
-            arch.closeSubpath()
-            context.fill(arch, with: .color(ShaoxingTheme.headerTint))
-            // Roof silhouettes and pale walls.
-            polygon([(99, 47), (99, 78), (136, 78), (136, 47)], color: ink.opacity(0.55))
-            polygon([(94, 48), (117, 27), (142, 48)], color: ink)
-            polygon([(145, 34), (145, 78), (178, 78), (178, 34)], color: ink.opacity(0.55))
-            polygon([(139, 35), (161, 12), (184, 35)], color: ink)
-            for y in [80.0, 86.0] {
-                var water = Path(); water.move(to: p(0, y)); water.addLine(to: p(180, y))
-                context.stroke(water, with: .color(ink.opacity(0.5)), lineWidth: 1)
-            }
+        Canvas { ctx, size in
+            let sx = size.width / 230, sy = size.height / 150
+            var a = Path()
+            a.move(to: .init(x: 0, y: 120 * sy))
+            a.addCurve(to: .init(x: 110 * sx, y: 85 * sy), control1: .init(x: 40 * sx, y: 70 * sy), control2: .init(x: 70 * sx, y: 60 * sy))
+            a.addCurve(to: .init(x: 230 * sx, y: 70 * sy), control1: .init(x: 140 * sx, y: 40 * sy), control2: .init(x: 190 * sx, y: 30 * sy))
+            a.addLine(to: .init(x: 230 * sx, y: 0)); a.addLine(to: .init(x: 60 * sx, y: 0)); a.closeSubpath()
+            ctx.fill(a, with: .color(Color(rgb: 0xCFE0D3).opacity(0.55)))
+            var b = Path()
+            b.move(to: .init(x: 80 * sx, y: 130 * sy))
+            b.addCurve(to: .init(x: 230 * sx, y: 120 * sy), control1: .init(x: 120 * sx, y: 95 * sy), control2: .init(x: 160 * sx, y: 90 * sy))
+            b.addLine(to: .init(x: 230 * sx, y: 40 * sy))
+            b.addCurve(to: .init(x: 80 * sx, y: 130 * sy), control1: .init(x: 190 * sx, y: 60 * sy), control2: .init(x: 150 * sx, y: 80 * sy))
+            b.closeSubpath()
+            ctx.fill(b, with: .color(Color(rgb: 0xB9D2C4).opacity(0.5)))
         }
+    }
+}
+struct SealStamp: View {
+    var body: some View {
+        Text("绍\n兴").font(.system(size: 17, weight: .bold, design: .serif))
+            .multilineTextAlignment(.center).lineSpacing(0)
+            .foregroundStyle(Color(rgb: 0xFBEFE6)).frame(width: 44, height: 44)
+            .background(ShaoxingTheme.cinnabar, in: RoundedRectangle(cornerRadius: 9))
+            .shadow(color: ShaoxingTheme.cinnabar.opacity(0.25), radius: 5, y: 4)
+            .rotationEffect(.degrees(6)).accessibilityHidden(true)
     }
 }
 
@@ -169,231 +154,113 @@ struct ShaoxingHomeHeader: View {
     let routeCount: Int
     let onSelectStation: () -> Void
     var officialSource = false
-
+    var distanceText = "距离待确认"
     var body: some View {
-        VStack(alignment: .leading, spacing: ShaoxingTheme.Space.headerGap) {
-            HStack(spacing: ShaoxingTheme.Space.titleGap) {
-                Text("我爱绍兴")
-                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.brand, weight: .bold))
-                    .tracking(ShaoxingTheme.TypeSize.brandTracking)
-                    .foregroundStyle(ShaoxingTheme.ink)
-                    .fixedSize(horizontal: true, vertical: false)
-                VStack(spacing: 0) {
-                    Text("绍"); Text("兴")
-                }
-                .font(.system(size: ShaoxingTheme.TypeSize.seal, weight: .semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 5)
-                .padding(.vertical, 5)
-                .background(ShaoxingTheme.cinnabar, in: RoundedRectangle(cornerRadius: 3))
-                .accessibilityHidden(true)
-                Spacer(minLength: 0)
-            }
-            Button(action: onSelectStation) {
-                HStack(spacing: 6) {
-                    Image(systemName: "mappin.and.ellipse")
-                        .foregroundStyle(ShaoxingTheme.green)
-                        .accessibilityHidden(true)
-                    Text(stationTitle)
-                        .font(.system(size: ShaoxingTheme.TypeSize.station, weight: .semibold))
-                        .foregroundStyle(ShaoxingTheme.ink)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    Text("\(routeCount) 条线路")
-                        .font(.system(size: ShaoxingTheme.TypeSize.caption))
-                        .foregroundStyle(ShaoxingTheme.secondary)
-                        .fixedSize()
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(ShaoxingTheme.secondary)
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, ShaoxingTheme.Space.stationHorizontal)
-                .frame(height: ShaoxingTheme.Space.stationHeight)
-                .background(.white, in: Capsule())
-                .overlay { Capsule().strokeBorder(ShaoxingTheme.stationBorder, lineWidth: 1) }
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint("切换乘车站")
-            Text(officialSource ? "官方车辆记录 · 未验证实时性" : "实时公交 · 首末班为始发时刻")
-                .font(.system(size: ShaoxingTheme.TypeSize.caption))
-                .foregroundStyle(ShaoxingTheme.secondary)
-        }
-        .padding(.horizontal, ShaoxingTheme.Space.headerInset)
-        .padding(.top, ShaoxingTheme.Space.headerTop)
-        .padding(.bottom, ShaoxingTheme.Space.headerGap)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "mappin").font(.system(size: 13, weight: .bold))
+                Text("本站：").font(.system(size: 14, weight: .medium))
+            }.foregroundStyle(ShaoxingTheme.green)
+            Text(stationTitle).font(.system(size: 36, weight: .bold, design: .serif))
+                .tracking(1).foregroundStyle(ShaoxingTheme.ink)
+                .fixedSize(horizontal: false, vertical: true).padding(.top, 4)
+                .padding(.trailing, 46)
+            Capsule().fill(ShaoxingTheme.cinnabar).frame(width: 36, height: 4).padding(.top, 8)
+            HStack {
+                Text(distanceText).font(.system(size: 13)).foregroundStyle(Color(rgb: 0x3F4B46))
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Color.white, in: Capsule())
+                    .shadow(color: .black.opacity(0.05), radius: 4, y: 2)
+                Spacer()
+                Button(action: onSelectStation) {
+                    HStack(spacing: 2) {
+                        Text("换个车站")
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold))
+                    }.font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(ShaoxingTheme.green).frame(minHeight: 44)
+                }.padding(.vertical, -8)
+            }.padding(.top, 8)
+        }.overlay(alignment: .topTrailing) { SealStamp().offset(x: -2, y: -6) }
+            .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 10)
     }
 }
 
 // MARK: - Route card
 struct RouteCardView: View {
     let route: ShaoxingRouteItem
-    var minimumHeight: CGFloat = ShaoxingTheme.Space.cardMinimumHeight
-    private var destinationLabel: String {
-        // The existing display mapping may already append “方向”.
-        if route.destination == "终点未知" { return route.destination }
-        if route.destination.hasPrefix("开往") { return route.destination }
-        if route.destination.hasSuffix("方向") { return "开往 " + String(route.destination.dropLast(2)) }
-        return "开往 " + route.destination
+    var minimumHeight: CGFloat = 0
+    private var fareText: String {
+        let value = route.fare.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty || value == "—" { return "票价：未知" }
+        return "票价：" + value.replacingOccurrences(of: "元", with: "块")
     }
-
-    /// Splits "专0106路（绍兴大学附属医院就医专线）" into main name + remark.
-    /// Names without brackets are returned unchanged.
-    private var nameParts: (main: String, remark: String?) {
-        let name = route.routeName
-        guard let idx = name.firstIndex(where: { "（(".contains($0) }) else { return (name, nil) }
-        let main = String(name[..<idx]).trimmingCharacters(in: .whitespaces)
-        let remark = String(name[idx...])
-            .trimmingCharacters(in: CharacterSet(charactersIn: "（）() "))
-        guard !main.isEmpty else { return (name, nil) }
-        return (main, remark.isEmpty ? nil : remark)
+    private var status: String {
+        if let m = route.arrival { return m <= 3 ? "马上进站" : "预计到站" }
+        if route.arrivalStatus == "暂无到站预测" { return "勿晓得" }
+        if route.arrivalStatus == "更新失败" { return "哎呀，出问题哉" }
+        return route.arrivalStatus
     }
-
-    private func remarkTag(_ text: String) -> some View {
-        Text(verbatim: text)
-            .font(.system(size: ShaoxingTheme.TypeSize.routeRemark))
-            .foregroundStyle(ShaoxingTheme.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, 9)
-            .padding(.vertical, 3)
-            .overlay {
-                RoundedRectangle(cornerRadius: ShaoxingTheme.Space.fareRadius)
-                    .strokeBorder(ShaoxingTheme.stationBorder, lineWidth: 1)
-            }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: ShaoxingTheme.Space.cardGap) {
-            titleRow
-            if let remark = nameParts.remark { remarkTag(remark) }
-            DashedRule()
-            HStack(alignment: .bottom, spacing: ShaoxingTheme.Space.columnGap) {
-                arrivalMetric(title: route.arrival == nil ? route.arrivalStatus : "即将进站",
-                              value: route.arrival, urgent: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                arrivalMetric(title: "下一趟", value: route.next, urgent: false)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                VStack(alignment: .trailing, spacing: 5) {
-                    scheduleRow("首", time: route.first)
-                    scheduleRow("末", time: route.last)
-                }
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 70, alignment: .trailing)
-                .padding(.bottom, 3)
-            }
-        }
-        .padding(.horizontal, ShaoxingTheme.Space.cardInset)
-        .padding(.vertical, ShaoxingTheme.Space.cardVerticalInset)
-        .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .center)
-        .background(.white, in: RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius)
-                .strokeBorder(ShaoxingTheme.cardBorder, lineWidth: ShaoxingTheme.Space.borderWidth)
-        }
-        .shadow(color: ShaoxingTheme.ink.opacity(0.045), radius: 6, x: 0, y: 3)
-        .contentShape(RoundedRectangle(cornerRadius: ShaoxingTheme.Space.cardRadius))
-        .accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(route.routeName).font(.system(size: 21, weight: .bold, design: .serif))
+                .foregroundStyle(ShaoxingTheme.ink).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
+                Text("开往 " + route.destination).font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(ShaoxingTheme.ink).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 6)
+                Text(fareText).font(.system(size: 12, weight: .medium)).foregroundStyle(ShaoxingTheme.goldText)
+                    .padding(.horizontal, 10).padding(.vertical, 3)
+                    .background(ShaoxingTheme.gold, in: Capsule()).fixedSize(horizontal: false, vertical: true)
+            }.padding(.horizontal, 10).padding(.vertical, 7)
+                .background(ShaoxingTheme.strip, in: RoundedRectangle(cornerRadius: 10)).padding(.top, 10)
+            HStack(alignment: .bottom, spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Circle().fill(route.arrival == nil ? Color(rgb: 0x6B7570) : ShaoxingTheme.cinnabar)
+                            .frame(width: 8, height: 8)
+                            .overlay(Circle().stroke(route.arrival == nil ? .clear : ShaoxingTheme.cinnabar.opacity(0.15), lineWidth: 3))
+                        Text(status).font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.frame(minHeight: 20, alignment: .leading)
+                    metric(route.arrival, big: true)
+                }.frame(width: 118, alignment: .leading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("下一趟").font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
+                    metric(route.next, big: false)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                HStack(spacing: 14) {
+                    Rectangle().fill(ShaoxingTheme.cardBorder).frame(width: 1)
+                    VStack(alignment: .leading, spacing: 4) {
+                        schedule("头班", route.first); schedule("末班", route.last)
+                    }
+                }.fixedSize()
+            }.padding(.top, 12)
+        }.padding(EdgeInsets(top: 16, leading: 16, bottom: 14, trailing: 16))
+            .frame(maxWidth: .infinity, minHeight: minimumHeight, alignment: .leading)
+            .background(ShaoxingTheme.card, in: RoundedRectangle(cornerRadius: 20))
+            .overlay(RoundedRectangle(cornerRadius: 20).stroke(ShaoxingTheme.cardBorder, lineWidth: 1))
+            .shadow(color: Color(rgb: 0x3C3214).opacity(0.06), radius: 9, y: 6)
+            .contentShape(RoundedRectangle(cornerRadius: 20))
+            .accessibilityElement(children: .combine)
     }
-
-    private var routeName: some View {
-        Text(verbatim: nameParts.main)
-            // Consistent system glyph metrics for mixed digits, Latin letters and Chinese.
-            .font(.system(size: ShaoxingTheme.TypeSize.route, weight: .bold))
-            .monospacedDigit()
-            .foregroundStyle(ShaoxingTheme.green)
-    }
-    private var direction: some View {
-        Text(verbatim: destinationLabel)
-            .font(.system(size: ShaoxingTheme.TypeSize.destination))
-            .foregroundStyle(ShaoxingTheme.ink)
-    }
-    private var fare: some View {
-        Text(verbatim: route.fare)
-            .font(.system(size: ShaoxingTheme.TypeSize.fare, weight: .semibold))
-            .foregroundStyle(ShaoxingTheme.green)
-            .padding(.horizontal, ShaoxingTheme.Space.fareHorizontal)
-            .padding(.vertical, ShaoxingTheme.Space.fareVertical)
-            .background(ShaoxingTheme.paleGreen,
-                        in: RoundedRectangle(cornerRadius: ShaoxingTheme.Space.fareRadius))
-            .fixedSize()
-            .accessibilityLabel("票价 \(route.fare)")
-    }
-
-    // One line ("60路 开往 平水公交站 [1元]") when everything fits;
-    // otherwise "开往 …" drops to its own row under the route name.
-    private var titleRow: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: ShaoxingTheme.Space.titleGap) {
-                routeName.fixedSize(horizontal: true, vertical: false)
-                direction.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 0)
-                fare
-            }
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(alignment: .top, spacing: ShaoxingTheme.Space.titleGap) {
-                    routeName.fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 0)
-                    fare
-                }
-                direction.fixedSize(horizontal: false, vertical: true)
-            }
+    @ViewBuilder private func metric(_ minutes: Int?, big: Bool) -> some View {
+        if let minutes {
+            HStack(alignment: .lastTextBaseline, spacing: 4) {
+                Text(String(minutes)).font(.system(size: big ? 42 : 26, weight: .bold, design: .serif))
+                    .foregroundStyle(big ? ShaoxingTheme.cinnabar : ShaoxingTheme.ink)
+                Text("分钟").font(.system(size: 12)).foregroundStyle(ShaoxingTheme.secondary)
+            }.frame(height: 48, alignment: .bottomLeading)
+        } else {
+            Capsule().fill(Color(rgb: 0xB9BDB5)).frame(width: 30, height: 3)
+                .frame(height: 48, alignment: .bottom).padding(.bottom, 12)
         }
     }
-
-    private func arrivalMetric(title: String, value: Int?, urgent: Bool) -> some View {
-        VStack(alignment: .leading, spacing: ShaoxingTheme.Space.metricGap) {
-            HStack(spacing: 5) {
-                if urgent {
-                    Circle()
-                        .fill(value == nil ? ShaoxingTheme.secondary : ShaoxingTheme.cinnabar)
-                        .frame(width: 7, height: 7)
-                        .accessibilityHidden(true)
-                }
-                Text(verbatim: title)
-                    .font(.system(size: ShaoxingTheme.TypeSize.caption))
-                    .foregroundStyle(ShaoxingTheme.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
-                Text(value.map { String($0) } ?? "—")
-                    .font(ShaoxingTheme.serif(ShaoxingTheme.TypeSize.minutes, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(value == nil ? ShaoxingTheme.secondary :
-                                     (urgent ? ShaoxingTheme.cinnabar : ShaoxingTheme.ink))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                if value != nil {
-                    Text("分钟")
-                        .font(.system(size: ShaoxingTheme.TypeSize.unit))
-                        .foregroundStyle(ShaoxingTheme.secondary)
-                        .fixedSize()
-                }
-            }
-        }
-    }
-
-    private func scheduleRow(_ label: String, time: String) -> some View {
-        HStack(spacing: 6) {
+    private func schedule(_ label: String, _ time: String) -> some View {
+        HStack(spacing: 10) {
             Text(label).foregroundStyle(ShaoxingTheme.green)
-            Text(verbatim: time).foregroundStyle(ShaoxingTheme.secondary).monospacedDigit()
-        }
-        .font(.system(size: ShaoxingTheme.TypeSize.schedule))
-    }
-}
-
-private struct DashedRule: View {
-    var body: some View {
-        GeometryReader { proxy in
-            Path { p in
-                p.move(to: CGPoint(x: 0, y: 0.5))
-                p.addLine(to: CGPoint(x: proxy.size.width, y: 0.5))
-            }
-            .stroke(ShaoxingTheme.stationBorder, style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-        }
-        .frame(height: 1)
-        .accessibilityHidden(true)
+            Text(time).foregroundStyle(ShaoxingTheme.ink).monospacedDigit()
+        }.font(.system(size: 14, weight: .medium))
     }
 }
 
@@ -410,17 +277,14 @@ struct ShaoxingHomeView: View {
     let onRetry: () -> Void
     let onOpenRoute: (ShaoxingRouteItem) -> Void
     var officialSource = false
+    var distanceText = "距离待确认"
 
     var body: some View {
         VStack(spacing: 0) {
             ShaoxingHomeHeader(stationTitle: stationTitle, routeCount: routeCount,
-                               onSelectStation: onSelectStation, officialSource: officialSource)
+                               onSelectStation: onSelectStation, officialSource: officialSource, distanceText: distanceText)
             GeometryReader { proxy in
-                let gap = ShaoxingTheme.Space.listGap
-                let visibleCards: CGFloat = 3   // 一屏显示几张卡片
-                let visibleHeight = proxy.size.height - bottomInset   // 扣掉悬浮 TabBar 占的位置
-                let cardHeight = max(ShaoxingTheme.Space.cardMinimumHeight,
-                                     (visibleHeight - (visibleCards - 1) * gap - 8) / visibleCards)
+                let gap: CGFloat = 14
                 ScrollView {
                     LazyVStack(spacing: gap) {
                         if routes.isEmpty {
@@ -436,7 +300,7 @@ struct ShaoxingHomeView: View {
                         } else {
                             ForEach(routes) { route in
                                 Button { onOpenRoute(route) } label: {
-                                    RouteCardView(route: route, minimumHeight: cardHeight)
+                                    RouteCardView(route: route)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("查看线路详情")
@@ -462,20 +326,19 @@ struct ShaoxingTabBar: View {
     private let symbols = ["house", "magnifyingglass", "star"]
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 4) {
             ForEach(labels.indices, id: \.self) { index in
                 Button { selection = index } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: symbols[index])
+                    VStack(spacing: 2) {
+                        Image(systemName: selection == 0 && index == 0 ? "house.fill" : symbols[index])
                             .font(.system(size: ShaoxingTheme.TypeSize.tabIcon, weight: .medium))
                         Text(labels[index])
-                            .font(.system(size: ShaoxingTheme.TypeSize.tabLabel,
-                                          weight: selection == index ? .semibold : .regular))
+                            .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(selection == index ? ShaoxingTheme.green : ShaoxingTheme.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background {
-                        if selection == index { Capsule().fill(ShaoxingTheme.paleGreen) }
+                        if selection == index { RoundedRectangle(cornerRadius: 28).fill(ShaoxingTheme.paleGreen) }
                     }
                     .contentShape(Capsule())
                 }
@@ -485,8 +348,7 @@ struct ShaoxingTabBar: View {
         }
         .padding(ShaoxingTheme.Space.tabInnerInset)
         .frame(height: ShaoxingTheme.Space.tabHeight)
-        .background(Color.white.opacity(0.92), in: Capsule())
-        .overlay { Capsule().strokeBorder(ShaoxingTheme.stationBorder, lineWidth: 1) }
-        .shadow(color: ShaoxingTheme.ink.opacity(0.12), radius: 12, x: 0, y: 6)
+        .background(Color.white, in: Capsule())
+        .shadow(color: Color(rgb: 0x283228).opacity(0.12), radius: 12, y: 8)
     }
 }
