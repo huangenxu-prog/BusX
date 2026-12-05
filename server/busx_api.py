@@ -9,7 +9,9 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote
-from busx_fusion import distance
+from busx_fusion import distance, norm
+from busx_detail import validate
+from decimal import Decimal, InvalidOperation
 from busx_live import LiveCache
 from busx_arrivals import ArrivalCache
 import threading
@@ -26,6 +28,109 @@ def search_term(q):
     v=q.get("q",[""])[0].strip()
     if len(v)>100: raise ValueError("q")
     return "%"+v.replace("!","!!").replace("%","!%").replace("_","!_")+"%"
+
+def table_exists(c,name):
+    return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone())
+
+def clock_value(value, official=False):
+    if not isinstance(value,str): return None
+    raw=value.strip()
+    if official:
+        m=re.fullmatch(r"(?:\d{4}-\d{2}-\d{2}[ T])?([0-2]\d:[0-5]\d)(?::[0-5]\d)?",raw)
+    else:
+        m=re.fullmatch(r"([0-2]\d:[0-5]\d)(?::[0-5]\d)?",raw)
+    if not m or int(m[1][:2])>23 or (official and m[1]=="00:00"): return None
+    return m[1]
+
+def fare_value(value):
+    if value is None or isinstance(value,bool): return None
+    raw=str(value).strip().removesuffix("元").strip()
+    if not re.fullmatch(r"(?:\d+(?:\.\d+)?|\.\d+)",raw): return None
+    try:
+        n=Decimal(raw)
+        if not n.is_finite() or not 0<=n<999: return None
+        return format(n.normalize(),"f")
+    except InvalidOperation:
+        return None
+
+def operating_metadata(c,sid):
+    """Snapshot evidence only, never infer an operating direction from line_type."""
+    out={"first_time":None,"last_time":None,"fare":None,"direction":None,
+         "operating_sources":{},"source_reverse_id":None}
+    segment=c.execute("SELECT official_id,start_name,end_name FROM busx_segments WHERE id=?",(sid,)).fetchone()
+    if not segment: return out
+    if table_exists(c,"busx_retired_segments") and c.execute("SELECT 1 FROM busx_retired_segments WHERE id=?",(sid,)).fetchone():
+        return out
+    oid,start,end=segment
+    actual=list(c.execute("""SELECT r.position,r.station_id,s.name FROM busx_route_stops r
+        JOIN busx_stations s ON s.id=r.station_id WHERE r.segment_id=? ORDER BY r.position""",(sid,)))
+    if len(actual)<2 or [r[0] for r in actual]!=list(range(1,len(actual)+1)) or norm(actual[0][2])!=norm(start) or norm(actual[-1][2])!=norm(end):
+        return out
+    if table_exists(c,"busx_govern_history"):
+        row=c.execute("""SELECT evidence FROM busx_govern_history WHERE segment_id=?
+            ORDER BY event DESC LIMIT 1""",(sid,)).fetchone()
+        if row:
+            try:
+                ev=json.loads(row[0])
+                ids=ev.get("source_ids",[])
+                if ev.get("decision") in ("recover","confirmed") and len(ids)==1 and ev.get("stations")==[r[1] for r in actual]:
+                    raw=c.execute("SELECT payload FROM verified_routes WHERE realtime_line_id=?",(ids[0],)).fetchone()
+                    if raw:
+                        d=validate(ids[0],json.loads(raw[0]))
+                        line=d["line"]
+                        if (not any(str(s["order"])=="999" for s in d["stations"])
+                            and [norm(s["sn"]) for s in d["stations"]]==[norm(r[2]) for r in actual]):
+                            for key,val in [("first_time",clock_value(line.get("firstTime"))),
+                                            ("last_time",clock_value(line.get("lastTime"))),
+                                            ("fare",fare_value(line.get("price")))]:
+                                if val is not None:
+                                    out[key]=val
+                                    out["operating_sources"][key]="matched_source_snapshot"
+                            direction=line.get("direction")
+                            if str(direction) in ("0","1","2"):
+                                out["direction"]=int(direction)
+                                out["operating_sources"]["direction"]="matched_source_snapshot"
+                            reverse=d.get("reverseDirection")
+                            if isinstance(reverse,dict) and reverse.get("lineId") and str(reverse["lineId"])!=ids[0]:
+                                out["source_reverse_id"]=str(reverse["lineId"])
+                            out["matched_source_id"]=ids[0]
+            except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+                pass
+    # An official record is fallback evidence only when the actual direction
+    # matches exactly one endpoint-labelled field. Do not infer from type.
+    if norm(start)!=norm(end) and table_exists(c,"official_lines"):
+        target=norm(start)+"-"+norm(end)
+        values={k:[] for k in ("first_time","last_time","fare")}
+        for raw, in c.execute("SELECT payload FROM official_lines WHERE segment_id=?",(oid,)):
+            try:
+                r=json.loads(raw)
+                prefixes=[p for p in ("up","down") if norm(r.get("line_"+p))==target]
+                if len(prefixes)!=1: continue
+                p=prefixes[0]
+                values["first_time"].append(clock_value(r.get(p+"_start_time"),True))
+                values["last_time"].append(clock_value(r.get(p+"_end_time"),True))
+                values["fare"].append(fare_value(r.get("fares")))
+            except (ValueError,TypeError,AttributeError):
+                continue
+        for key,v in values.items():
+            if out[key] is None and v and None not in v and len(set(v))==1:
+                out[key]=v[0]
+                out["operating_sources"][key]="official_endpoint_snapshot"
+    return out
+
+def enrich_segments(c,segments):
+    metadata={s["id"]:operating_metadata(c,s["id"]) for s in segments}
+    for s in segments:
+        m=metadata[s["id"]]
+        reverse=[t["id"] for t in segments if t["id"]!=s["id"]
+            and m.get("source_reverse_id") and metadata[t["id"]].get("matched_source_id")==m["source_reverse_id"]
+            and metadata[t["id"]].get("source_reverse_id")==m.get("matched_source_id")
+            and norm(s["start_name"])!=norm(s["end_name"])
+            and norm(t["start_name"])==norm(s["end_name"]) and norm(t["end_name"])==norm(s["start_name"])]
+        s.update({k:v for k,v in m.items() if k not in ("source_reverse_id","matched_source_id")})
+        s["reverse_segment_id"]=reverse[0] if len(reverse)==1 else None
+        s["operating_status"]="snapshot_only" if m["operating_sources"] else "unknown"
+    return segments
 
 def dispatch(c,path,q,live_cache=None,arrival_cache=None):
     limit=integer(q,"limit",50,1,100)
@@ -80,8 +185,9 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
         lid=parts[2]
         items=rows(c,"SELECT id,official_id,name,status FROM busx_lines WHERE id=?",(lid,))
         if not items: return 404,{"error":"not_found"}
-        return 200,{"line":items[0],"segments":rows(c,f"""SELECT id,official_id,start_name,end_name,status
-            FROM busx_segments s WHERE line_id=?{eligible()} ORDER BY id""",(lid,))}
+        segments=rows(c,f"""SELECT id,official_id,start_name,end_name,status
+            FROM busx_segments s WHERE line_id=?{eligible()} ORDER BY id""",(lid,))
+        return 200,{"line":items[0],"segments":enrich_segments(c,segments)}
     if len(parts)==4 and parts[:2]==["v1","segments"] and parts[3]=="arrivals":
         sid=parts[2]
         position=integer(q,"position",0,1,998)
@@ -134,17 +240,28 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
             s.name,s.latitude,s.longitude FROM busx_route_stops r JOIN busx_stations s
             ON s.id=r.station_id WHERE r.segment_id=? ORDER BY r.position""",(sid,))
         archived=c.execute("SELECT 1 FROM busx_segments s WHERE id=?"+eligible(),(sid,)).fetchone() is None
+        if not archived:
+            peers=rows(c,f"""SELECT id,official_id,line_id,start_name,end_name,status
+                FROM busx_segments s WHERE line_id=?{eligible()} ORDER BY id""",(items[0]["line_id"],))
+            items[0]=next((x for x in enrich_segments(c,peers) if x["id"]==sid),items[0])
         return 200,{"segment":items[0],"official_retirement":archived,"stations":stops,"station_status":"static_candidate" if stops else "unavailable",
             "live":{"status":"not_verified","vehicles":None,"arrivals":None}}
     if len(parts)==4 and parts[:2]==["v1","stations"] and parts[3]=="routes":
         sid=parts[2]
         if not c.execute("SELECT 1 FROM busx_stations WHERE id=?",(sid,)).fetchone():
             return 404,{"error":"not_found"}
-        return 200,{"items":rows(c,f"""SELECT r.position,r.segment_id,l.name,s.start_name,s.end_name,r.status
+        routes=rows(c,f"""SELECT r.position,r.segment_id,s.line_id,l.name,s.start_name,s.end_name,r.status
             FROM busx_route_stops r JOIN busx_segments s ON s.id=r.segment_id
             JOIN busx_lines l ON l.id=s.line_id WHERE r.station_id=?{eligible()}
-            ORDER BY l.name,r.segment_id,r.position LIMIT ? OFFSET ?""",(sid,limit,offset)),
-            "coverage":"partial_static_candidates","live_enabled":False}
+            ORDER BY l.name,r.segment_id,r.position LIMIT ? OFFSET ?""",(sid,limit,offset))
+        metadata={}
+        for r in routes:
+            key=r["segment_id"]
+            if key not in metadata: metadata[key]=operating_metadata(c,key)
+            m=metadata[key]
+            r.update({k:v for k,v in m.items() if k not in ("source_reverse_id","matched_source_id")})
+            r["operating_status"]="snapshot_only" if m["operating_sources"] else "unknown"
+        return 200,{"items":routes,"coverage":"partial_static_candidates","live_enabled":False}
     return 404,{"error":"not_found"}
 
 def open_db(path):
