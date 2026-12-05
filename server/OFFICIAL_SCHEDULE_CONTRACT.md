@@ -1,21 +1,11 @@
-# Independent official departure schedule contract
+# Recent observed departure reference
 
-Status: client decoder/rendering implemented; disabled until real data validated. No production deployment, no requests to government interfaces, no changes to existing Chelaile or MusicX services.
+Supersedes the planned timetable integration. Do not bulk download FCSK history. Official static line/station relations and actual arrival/departure events are the intended historical/base data sources; Chelaile remains the live vehicle and ETA source. Existing Chelaile static paths remain in use until official direction/segment mappings pass coverage and consistency checks. Do not change the homepage.
 
-## Source inspection before collection
+GET /transit/v1/departure-references/{chelaile_direction_id}?date=YYYY-MM-DD
 
-On the existing authorized server, inspect only the schema and a small sample of the FCSK response. Do not print appsecret, signature or credentials. The existing /opt/busx-data/sync.py is not modified. Confirm the interface identifier, pagination, validity and service-day fields from actual response. Do not assume every dated record represents a current timetable.
+Return 404 when evidence is inadequate or mapping is ambiguous. JSON fields: line_id, name, origin, destination, service_date (requested Shanghai local day), day_type (weekday/weekend, calendar classification only), sample_dates (distinct prior local days in last 14 days, same day type, at least two), departures (unique HH:mm), source ("shaoxing_observed_departures"). The client rejects legacy planned schedules, stale/incorrect dates and mismatched identities. Display as 近期发车时间参考, not a schedule; show sample count and latest sample date.
 
-## Matching
+Server publication must require audited complete collection windows, station IDs mapped per route variant, corroborated actual starting departures (not intermediate visits), and separately identified short turns. Do not stitch trajectories solely by masked plate. Derive representative times from repeated independent service days; do not fabricate missing departures. Special-day patterns not yet supported; omit when uncertain. Two sample days is only a client minimum, not proof of sufficient evidence. Prefer a 7–14 day collection window. Preserve raw evidence independently; never delete historic routes based only on absent events. Eight complete days with no evidence for regular urban routes may flag review, not confirm retirement.
 
-Use actual Chelaile direction ID as lookup key; candidate official record must have exact route name, ordered origin/destination, and applicable service date. If multiple candidates disagree, omit the schedule. Never infer departure times from first/last or fill missing trips. Preserve raw source record and approval evidence separately. Do not use old fusion tables as an authority for direction mapping.
-
-## HTTP contract (not deployed)
-
-GET /transit/v1/official-schedules/{chelaile_direction_id}?date=YYYY-MM-DD
-
-Return 404 for unmatched/unapproved/no applicable schedule. Return JSON with line_id, name, origin, destination, valid_from, valid_through, service_date, departures (array of HH:mm strings), source ("shaoxing_official"). Date fields use Shanghai local dates. This is a proposed internal contract, not a claim about official API field names. Only expose approved data and ensure rights to redistribution. Do not use upstream credentials in the client.
-
-## Activation
-
-After real official data extraction, audit sample 511 directions against public posted schedules, confirm matches, deploy an independent read-only endpoint without changing existing routes, and enable BusXOfficialScheduleEnabled in the app Info.plist. Until then the page clearly states that no verified complete timetable is available.
+Feature flag BusXDepartureReferenceEnabled remains absent/false until server endpoint and evidence validation are deployed. No credentials in the client. Existing realtime endpoint unchanged. No actual data is provided by this contract.

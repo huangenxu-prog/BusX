@@ -30,20 +30,55 @@ struct TransitAPI {
     }
 
 
-    // Independent, explicitly approved official timetable feed. No route fusion.
-    struct OfficialSchedule: Decodable {
+    // Observed historical departures, never a planned timetable or realtime ETA.
+    struct DepartureReference: Decodable {
         let line_id: String
         let name: String
         let origin: String
         let destination: String
-        let valid_from: String
-        let valid_through: String
         let service_date: String
+        let day_type: String
+        let sample_dates: [String]
         let departures: [String]
         let source: String
+
+        func isValid(lineID: String, name: String, origin: String, destination: String,
+                     day: String) -> Bool {
+            let formatter = DateFormatter()
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+            formatter.dateFormat = "yyyy-MM-dd"
+            formatter.isLenient = false
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = formatter.timeZone
+            guard let requested = formatter.date(from: day),
+                  formatter.string(from: requested) == day,
+                  let earliest = calendar.date(byAdding: .day, value: -14, to: requested)
+            else { return false }
+            func kind(_ date: Date) -> String {
+                calendar.isDateInWeekend(date) ? "weekend" : "weekday"
+            }
+            return line_id == lineID && self.name == name && self.origin == origin &&
+                self.destination == destination && source == "shaoxing_observed_departures" &&
+                service_date == day && day_type == kind(requested) &&
+                Set(sample_dates).count == sample_dates.count && sample_dates.count >= 2 &&
+                sample_dates.count <= 14 &&
+                sample_dates.allSatisfy { value in
+                    guard let date = formatter.date(from: value),
+                          formatter.string(from: date) == value else { return false }
+                    return date >= earliest && date < requested && kind(date) == day_type
+                } &&
+                !departures.isEmpty && departures.count <= 1500 &&
+                Set(departures).count == departures.count &&
+                departures.allSatisfy {
+                    $0.range(of: #"^([01][0-9]|2[0-3]):[0-5][0-9]$"#, options: .regularExpression) != nil
+                }
+        }
     }
-    func officialSchedule(lineID: String, name: String, origin: String, destination: String,
-                          at date: Date = Date()) async throws -> OfficialSchedule? {
+
+    func departureReference(lineID: String, name: String, origin: String, destination: String,
+                            at date: Date = Date()) async throws -> DepartureReference? {
         try requireID(lineID)
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -51,15 +86,12 @@ struct TransitAPI {
         formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
         formatter.dateFormat = "yyyy-MM-dd"
         let day = formatter.string(from: date)
-        let response: OfficialSchedule
+        let response: DepartureReference
         do {
-            response = try await get("v1/official-schedules/" + lineID, ["date": day])
+            response = try await get("v1/departure-references/" + lineID, ["date": day])
         } catch Failure.http(404) { return nil }
-        guard response.line_id == lineID, response.name == name, response.origin == origin,
-              response.destination == destination, response.source == "shaoxing_official",
-              response.valid_from <= day, day <= response.valid_through, response.service_date == day,
-              !response.departures.isEmpty, response.departures.count <= 1500,
-              response.departures.allSatisfy({ $0.range(of: #"^([01][0-9]|2[0-3]):[0-5][0-9]$"#, options: .regularExpression) != nil })
+        guard response.isValid(lineID: lineID, name: name, origin: origin,
+                               destination: destination, day: day)
         else { throw Failure.invalidResponse }
         return response
     }

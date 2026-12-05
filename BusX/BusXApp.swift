@@ -819,7 +819,7 @@ private struct DetailPage: View {
     @State private var nonce = 0
     @State private var expanded = false
     @State private var positionObserved: Date?
-    @State private var schedule: TransitAPI.OfficialSchedule?
+    @State private var schedule: TransitAPI.DepartureReference?
 
     init(live: LiveSampleStore, routeKey: String, lineID: String, stationID: String?, order: Int?) {
         self.live = live; self.routeKey = routeKey; self.initialLineID = lineID
@@ -924,7 +924,7 @@ private struct DetailPage: View {
                         Surface {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
-                                    Label("发车时刻表", systemImage: "calendar").font(.system(size: 19, weight: .bold))
+                                    Label("近期发车时间参考", systemImage: "calendar").font(.system(size: 19, weight: .bold))
                                     Spacer()
                                     Text("往 " + d.destination).font(.system(size: 13, weight: .medium)).foregroundStyle(orange)
                                 }
@@ -950,9 +950,10 @@ private struct DetailPage: View {
                                             }
                                         }
                                     }
-                                    Text("官方计划发车时间 · \(schedule.service_date)").font(.system(size: 12)).foregroundStyle(muted)
+                                    Text("官方实际始发记录 · \(schedule.day_type == "weekday" ? "工作日" : "周末") · \(schedule.sample_dates.count)天样本").font(.system(size: 12)).foregroundStyle(muted)
+                                    Text("数据截至 \(schedule.sample_dates.max() ?? "—") · 非计划时刻表").font(.system(size: 12)).foregroundStyle(muted)
                                 } else {
-                                    Text("暂无已核实的完整发车时刻表").font(.system(size: 15)).foregroundStyle(muted)
+                                    Text("暂无可靠发车时间参考").font(.system(size: 15)).foregroundStyle(muted)
                                 }
                             }
                         }
@@ -1040,9 +1041,9 @@ private struct DetailPage: View {
             guard scenePhase == .active, let d = direction, let route,
                   let origin = d.stations.first?.sn, let api = try? live.api() else { return }
             // Fetch only when the separate feed has been explicitly enabled by the operator.
-            guard Bundle.main.object(forInfoDictionaryKey: "BusXOfficialScheduleEnabled") as? Bool == true else { return }
+            guard Bundle.main.object(forInfoDictionaryKey: "BusXDepartureReferenceEnabled") as? Bool == true else { return }
             do {
-                let result = try await api.officialSchedule(lineID: d.id, name: route.originalName ?? route.name,
+                let result = try await api.departureReference(lineID: d.id, name: route.originalName ?? route.name,
                                                              origin: origin, destination: d.destination)
                 try Task.checkCancellation()
                 schedule = result
