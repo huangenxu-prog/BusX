@@ -62,5 +62,53 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual(code,200)
         self.assertIsNone(d["segments"][0]["reverse_segment_id"])
 
+class ClientContractTests(unittest.TestCase):
+    def setUp(self):
+        self.c=catalog()
+        self.addCleanup(self.c.close)
+        self.c.execute("ALTER TABLE busx_lines ADD COLUMN status TEXT DEFAULT 'candidate'")
+        self.c.execute("UPDATE busx_segments SET start_name='甲',end_name='乙'")
+        self.c.commit()
+        govern(self.c,True)
+    def test_catalog_has_grouped_segments_and_station_metadata(self):
+        code,d=dispatch(self.c,"/v1/lines",{"q":["D1001"],"include_segments":["1"]})
+        self.assertEqual(code,200)
+        self.assertEqual(d["items"][0]["segments"][0]["id"],SEG)
+        self.assertEqual(d["items"][0]["segments"][0]["station_count"],2)
+        code,d=dispatch(self.c,"/v1/segments/"+SEG,{})
+        self.assertEqual(d["segment"]["line_name"],"D1001")
+        self.assertEqual(d["segment"]["legacy_source_id"],SOURCE)
+        code,d=dispatch(self.c,"/v1/stations/"+A+"/routes",{})
+        self.assertEqual(d["station"]["id"],A)
+        self.assertEqual(d["items"][0]["line_id"],"20261")
+    def test_legacy_resolution_requires_current_sequence(self):
+        self.assertEqual(dispatch(self.c,"/v1/segments/resolve",{"source_id":[SOURCE]}),
+                         (200,{"segment_id":SEG}))
+        self.c.execute("DELETE FROM busx_route_stops WHERE position=2")
+        self.assertEqual(dispatch(self.c,"/v1/segments/resolve",{"source_id":[SOURCE]})[0],404)
+    def test_guarded_single_wrong_station_never_calls_source(self):
+        class Cache:
+            def get(self,*args): raise AssertionError("unexpected source request")
+        code,d=dispatch(self.c,"/v1/segments/"+SEG+"/arrivals",
+                        {"position":["1"],"station_id":["2026102"]},arrival_cache=Cache())
+        self.assertEqual(code,200)
+        self.assertEqual(d,{"status":"target_changed","arrivals":None,"segment_id":SEG,
+                            "position":1,"station_id":"2026102"})
+    def test_guarded_batch_excludes_wrong_station(self):
+        class Cache:
+            def batch(self,c,keys):
+                if keys!=[(SEG,1)]: raise AssertionError(keys)
+                return [{"segment_id":SEG,"position":1,"status":"empty","arrivals":[]}]
+        code,d=dispatch(self.c,"/v1/arrivals/batch",{"target":[SEG+",1,2026102",SEG+",1,"+A]},
+                        arrival_cache=Cache())
+        self.assertEqual(code,200)
+        self.assertEqual([(r["station_id"],r["status"]) for r in d["items"]],
+                         [("2026102","target_changed"),(A,"empty")])
+    def test_unguarded_legacy_contract_is_retained(self):
+        code,d=dispatch(self.c,"/v1/arrivals/batch",{"target":[SEG+",1"]})
+        self.assertEqual(code,200)
+        self.assertEqual(d["items"],[{"segment_id":SEG,"position":1,
+                                      "status":"not_verified","arrivals":None}])
+
 if __name__=="__main__":
     unittest.main()

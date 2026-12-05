@@ -248,7 +248,8 @@ final class StationBoardStore: ObservableObject {
             while !Task.isCancelled && token == id {
                 await refresh(api, id: id)
                 guard token == id, !Task.isCancelled else { return }
-                status = failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" : "本站 \(routes.count) 条线路 · 部分实时数据不可用"
+                status = failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" :
+                    (fusionMode ? "本站 \(routes.count) 条线路 · 部分实时数据不可用" : "本站 \(routes.count) 条线路 · 部分更新失败")
                 for _ in 0..<4 {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
                     guard token == id else { return }

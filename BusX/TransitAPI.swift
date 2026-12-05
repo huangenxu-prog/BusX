@@ -424,6 +424,7 @@ extension TransitAPI {
         let s = r.segment
         guard !r.official_retirement, s.id == id, let group = s.line_id, validID(group),
               let name = s.line_name, !name.isEmpty, !r.stations.isEmpty,
+              s.station_count == r.stations.count,
               r.stations.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 &&
                   validID($0.element.station_id) }) else { throw Failure.emptyLine }
         let line = Line(lineId: id, name: name, direction: s.direction, startSn: s.start_name,

@@ -1,0 +1,107 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+final class FusionFixtureProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+    override func startLoading() {
+        guard let url = request.url,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL)); return
+        }
+        let q = components.queryItems ?? []
+        func value(_ name: String) -> String? { q.first(where: { $0.name == name })?.value }
+        let now = Date().timeIntervalSince1970
+        var status = 200
+        let data: String
+        switch url.path {
+        case "/v1/lines":
+            precondition(value("include_segments") == "1")
+            data = #"{"items":[{"id":"20261","name":"8路","segments":[{"id":"202610","line_id":"20261","start_name":"甲","end_name":"乙","station_count":2}]}]}"#
+        case "/v1/stations":
+            data = #"{"items":[{"id":"2026101","name":"甲","latitude":29.9,"longitude":120.6}]}"#
+        case "/v1/segments/resolve":
+            precondition(value("source_id") == "old-source")
+            data = #"{"segment_id":"202610"}"#
+        case "/v1/lines/20261":
+            data = #"{"line":{"id":"20261","name":"8路"},"segments":[{"id":"202610","start_name":"甲","end_name":"乙","station_count":2}]}"#
+        case "/v1/segments/202610":
+            data = #"{"segment":{"id":"202610","line_id":"20261","line_name":"8路","start_name":"甲","end_name":"乙","station_count":2,"first_time":"06:20","last_time":"18:10","fare":"1","legacy_source_id":"old-source"},"stations":[{"position":1,"station_id":"2026101","name":"甲"},{"position":2,"station_id":"2026102","name":"乙"}],"official_retirement":false}"#
+        case "/v1/segments/202610/live":
+            data = #"{"status":"fresh","vehicles":[{"bus_id":"bus","order":1},{"bus_id":"bad","order":999}]}"#
+        case "/v1/segments/202610/arrivals":
+            precondition(value("position") == "1")
+            let stop = value("station_id") ?? ""
+            if stop == "2026101" {
+                data = """
+                {"segment_id":"202610","position":1,"station_id":"2026101","status":"predicted","received_at":\(now),"arrivals":[{"bus_id":"bus","arrival_epoch":\(now+90),"travel_seconds":90},{"bus_id":"old","arrival_epoch":\(now-20),"travel_seconds":20}]}
+                """
+            } else {
+                data = """
+                {"segment_id":"202610","position":1,"station_id":"\(stop)","status":"target_changed","arrivals":null}
+                """
+            }
+        case "/v1/arrivals/batch":
+            precondition(q.filter { $0.name == "target" }.map { $0.value ?? "" } ==
+                ["202610,1,2026101","202611,1,2026101"])
+            data = """
+            {"items":[{"segment_id":"202610","position":1,"station_id":"2026101","status":"predicted","received_at":\(now),"arrivals":[{"bus_id":"bus","arrival_epoch":\(now+90),"travel_seconds":90}]},{"segment_id":"202611","position":1,"station_id":"2026101","status":"not_verified","arrivals":null}]}
+            """
+        case "/v1/stations/2026101/routes":
+            data = #"{"station":{"id":"2026101","name":"甲","latitude":29.9,"longitude":120.6},"items":[{"segment_id":"202610","line_id":"20261","name":"8路","position":1,"start_name":"甲","end_name":"乙","fare":"1"}]}"#
+        case "/v1/stops/nearby":
+            data = #"{"items":[{"id":"2026101","name":"甲","distance_m":12.0}]}"#
+        default:
+            status = 404; data = "{}"
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status,
+            httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(data.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@main
+struct FusionAPISmoke {
+    static func main() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [FusionFixtureProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let api = try TransitAPI(baseURL: URL(string:"https://example.invalid")!,
+                                 session: session, fusionMode: true)
+        let search = try await api.search("8")
+        precondition(search.lines.first?.lineId == "line:20261")
+        precondition(search.lines.first?.directions?.first?.lineId == "202610")
+        precondition(search.stations?.first?.physicalStId == "2026101")
+        let directory = try await api.fusionDirectory()
+        precondition(directory.count == 1)
+        let group = try await api.detail(lineID:"line:20261")
+        let old = try await api.detail(lineID:"old-source", legacy:true)
+        precondition(group.line?.lineId == old.line?.lineId)
+        precondition(old.line?.firstTime == "06:20")
+        precondition(old.buses == nil)
+        let detail = try await api.detail(lineID:"202610", includeLive:true)
+        precondition(detail.buses?.count == 1 && detail.buses?.first?.order == 1)
+        let stop = old.stations![0]
+        let realtime = try await api.realtime(lineID:"202610",stop:stop)
+        precondition(realtime.predictedSeconds(at:Date()).count == 1)
+        let wrong = TransitAPI.Station(order:1,sId:"2026102",sn:"乙",wgsLat:nil,wgsLng:nil,
+                                       physicalStId:nil,namesakeStId:nil)
+        do {
+            _ = try await api.realtime(lineID:"202610",stop:wrong)
+            fatalError("wrong station accepted")
+        } catch TransitAPI.Failure.realtimeUnavailable {}
+        let batch = try await api.refresh(pairs:[("202610",stop),("202611",stop)])
+        precondition(batch.lines.map { $0.line.lineId } == ["202610"])
+        let platform = try await api.stopDetail(physicalID:"2026101",namesakeID:nil)
+        precondition(platform.stations.first?.lines?.first?.catalogId == "line:20261")
+        let nearby = try await api.nearby(latitude:29.9,longitude:120.6)
+        precondition(nearby.stops.first?.physicalStId == "2026101")
+        print("FUSION_SWIFT_SMOKE_OK")
+    }
+}
