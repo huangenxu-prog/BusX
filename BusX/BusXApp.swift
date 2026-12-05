@@ -339,6 +339,54 @@ private struct Surface<Content: View>: View {
     }
 }
 
+
+ // Decorative, local-only Jiangnan motif for query screens. Never used on home.
+private struct QueryPaper: View {
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            HomeCanvas()
+            Canvas { context, size in
+                let sx = size.width / 390, sy = size.height / 150
+                func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x*sx, y: y*sy) }
+                func fill(_ points: [CGPoint], _ opacity: Double) {
+                    guard let first = points.first else { return }
+                    var path = Path(); path.move(to: first)
+                    for point in points.dropFirst() { path.addLine(to: point) }
+                    path.closeSubpath()
+                    context.fill(path, with: .color(orange.opacity(opacity)))
+                }
+                var hills = Path()
+                hills.move(to: p(0, 69)); hills.addQuadCurve(to: p(115, 66), control: p(52, 8))
+                hills.addQuadCurve(to: p(235, 62), control: p(174, 19))
+                hills.addQuadCurve(to: p(390, 58), control: p(315, 4))
+                hills.addLine(to: p(390, 116)); hills.addLine(to: p(0, 116)); hills.closeSubpath()
+                context.fill(hills, with: .color(orange.opacity(0.045)))
+                for (x,w,h) in [(12.0,39.0,30.0),(51,32,24),(249,42,34),(290,37,43),(327,52,37)] {
+                    fill([p(x,98-h),p(x+w,98-h),p(x+w,98),p(x,98)],0.075)
+                    fill([p(x-4,99-h),p(x+w/2,87-h),p(x+w+4,99-h)],0.18)
+                    for dx in [w*0.23,w*0.62] { fill([p(x+dx,86),p(x+dx+5,86),p(x+dx+5,97),p(x+dx,97)],0.13) }
+                }
+                var bridge = Path()
+                bridge.move(to:p(82,104)); bridge.addQuadCurve(to:p(253,104),control:p(167,27))
+                bridge.addLine(to:p(253,113)); bridge.addQuadCurve(to:p(82,113),control:p(167,53))
+                bridge.closeSubpath(); context.fill(bridge,with:.color(orange.opacity(0.16)))
+                for index in 0..<12 {
+                    let x = CGFloat(85 + index*15), t = (x-82)/171
+                    let y = 104 - 154*t*(1-t)
+                    var rail = Path(); rail.move(to:p(x,y)); rail.addLine(to:p(x,y-7))
+                    context.stroke(rail,with:.color(orange.opacity(0.14)),lineWidth:1.5)
+                }
+                for i in 0..<10 {
+                    let y = CGFloat(113+i*4)
+                    var water = Path(); water.move(to:p(CGFloat(i%3)*16,y))
+                    water.addQuadCurve(to:p(390-CGFloat(i%4)*18,y+1),control:p(195,y-3))
+                    context.stroke(water,with:.color(orange.opacity(0.07)),lineWidth:1)
+                }
+            }.frame(height: 150).padding(.bottom, 12)
+        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 private struct SearchPage: View {
     @ObservedObject var live: LiveSampleStore
     @ObservedObject var location: LocationService
@@ -392,7 +440,7 @@ private struct SearchPage: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .background { HomeCanvas().ignoresSafeArea() }
+        .background { QueryPaper() }
         .toolbar(.hidden, for: .navigationBar)
         .task(id: "\(active)-\(keyword)") {
             guard active, !keyword.isEmpty else { return }
@@ -555,7 +603,7 @@ private struct StopPage: View {
         ScrollView {
             pageContent
         }
-        .background { HomeCanvas().ignoresSafeArea() }
+        .background { QueryPaper() }
         .navigationTitle("站点详情").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SealStamp().scaleEffect(0.7) } }
         .task(id: retry) {
@@ -711,7 +759,7 @@ private struct QueryRoutePage: View {
                 ProgressView("正在加载线路").padding()
             }
         }
-        .background { HomeCanvas().ignoresSafeArea() }
+        .background { QueryPaper() }
         .navigationTitle("公交线路").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { SealStamp().scaleEffect(0.7) } }
         .task(id: retry) {
@@ -786,22 +834,32 @@ private struct DetailPage: View {
            let found = d.stations.first(where: { $0.sId == initialStationID && (initialOrder == nil || $0.order == initialOrder) }) { return found }
         if d.id == initialLineID { return nil }
         guard let initial = route?.directions.first(where: { $0.id == initialLineID })?.stations.first(where: { $0.sId == initialStationID && (initialOrder == nil || $0.order == initialOrder) }) else { return nil }
-        let matches = d.stations.filter { $0.sn == initial.sn }
+        let matches = d.stations.filter { $0.sn == initial.sn && initial.namesakeStId != nil && $0.namesakeStId == initial.namesakeStId }
         return matches.count == 1 ? matches.first : nil
     }
-    private var arrivals: [Int] {
+    private struct Arrival {
+        let minutes: Int
+        let remainingStops: Int?
+        let distance: Double?
+    }
+    private var arrivals: [Arrival] {
         guard let realtime, realtime.realData, let observed,
-              now.timeIntervalSince(observed) <= 90, realtime.targetOrder == stop?.order,
-              realtime.line?.lineId == direction?.id else { return [] }
-        return realtime.buses.compactMap { bus -> Int? in
+              now.timeIntervalSince(observed) <= 90, let stop,
+              realtime.targetOrder == stop.order, realtime.line?.lineId == direction?.id else { return [] }
+        return realtime.buses.compactMap { bus -> Arrival? in
             guard let eta = bus.eta else { return nil }
+            let seconds: Double
             if let t = eta.arrivalTime, t >= 0 {
-                return eta.secondsRemaining(at: now).map { Int(ceil(Double($0) / 60)) }
-            }
-            guard let t = eta.travelTime, t >= 0 else { return nil }
-            let remaining = Double(t) - max(0, now.timeIntervalSince(observed))
-            return remaining >= 0 && remaining <= 86400 ? Int(ceil(remaining / 60)) : nil
-        }.sorted()
+                guard let value = eta.secondsRemaining(at: now) else { return nil }
+                seconds = Double(value)
+            } else if let t = eta.travelTime, t >= 0 {
+                seconds = Double(t) - max(0, now.timeIntervalSince(observed))
+            } else { return nil }
+            guard seconds >= 0, seconds <= 86400 else { return nil }
+            let count = bus.order.flatMap { $0 > 0 && $0 <= stop.order ? stop.order - $0 : nil }
+            let distance = bus.distanceToWaitStn.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
+            return Arrival(minutes: Int(ceil(seconds / 60)), remainingStops: count, distance: distance)
+        }.sorted { $0.minutes < $1.minutes }
     }
     private var taskKey: String {
         "\(scenePhase)-\(direction?.id ?? "")-\(stop?.id ?? "")-\(nonce)"
@@ -932,7 +990,7 @@ private struct DetailPage: View {
                     if route.directions.count > 1 {
                         Divider().frame(height: 30)
                         detailAction("切换方向", "arrow.left.arrow.right") {
-                            if let next = route.directions.first(where: { $0.id != lineID }) { lineID = next.id }
+                            if let next = route.directions.first(where: { $0.id != lineID }) { lineID = next.id; expanded = true }
                         }
                     }
                     Divider().frame(height: 30)
@@ -955,14 +1013,17 @@ private struct DetailPage: View {
         }
         .task(id: taskKey) { await poll() }
     }
-    private func arrivalColumn(_ title: String, value: Int?, primary: Bool) -> some View {
+    private func arrivalColumn(_ title: String, value: Arrival?, primary: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(value.map(String.init) ?? "—").font(.system(size: 39, weight: .bold, design: .rounded))
+                Text(value.map { String($0.minutes) } ?? "—").font(.system(size: 39, weight: .bold, design: .rounded))
                 if value != nil { Text("分钟").font(.system(size: 17, weight: .semibold)) }
             }.foregroundStyle(primary ? ShaoxingTheme.gold : .white)
-            Text(value == nil ? (stop == nil ? "请选择站点" : updateStatus) : "预计到站")
+            Text(value.map { item in
+                if let count = item.remainingStops { return "还有 \(count) 站" }
+                return "预计到站"
+            } ?? (stop == nil ? "请选择站点" : updateStatus))
                 .font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
