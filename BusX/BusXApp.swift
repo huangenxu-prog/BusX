@@ -354,34 +354,65 @@ private struct QueryPaper: View {
                     path.closeSubpath()
                     context.fill(path, with: .color(orange.opacity(opacity)))
                 }
-                var hills = Path()
-                hills.move(to: p(0, 69)); hills.addQuadCurve(to: p(115, 66), control: p(52, 8))
-                hills.addQuadCurve(to: p(235, 62), control: p(174, 19))
-                hills.addQuadCurve(to: p(390, 58), control: p(315, 4))
-                hills.addLine(to: p(390, 116)); hills.addLine(to: p(0, 116)); hills.closeSubpath()
-                context.fill(hills, with: .color(orange.opacity(0.045)))
-                for (x,w,h) in [(12.0,39.0,30.0),(51,32,24),(249,42,34),(290,37,43),(327,52,37)] {
-                    fill([p(x,98-h),p(x+w,98-h),p(x+w,98),p(x,98)],0.075)
-                    fill([p(x-4,99-h),p(x+w/2,87-h),p(x+w+4,99-h)],0.18)
-                    for dx in [w*0.23,w*0.62] { fill([p(x+dx,86),p(x+dx+5,86),p(x+dx+5,97),p(x+dx,97)],0.13) }
+                // A muted river-bank silhouette inspired by the approved query artwork.
+                let tone = ShaoxingTheme.green
+                func stroke(_ path: Path, _ alpha: Double, _ width: CGFloat = 1) {
+                    context.stroke(path, with: .color(tone.opacity(alpha)), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
                 }
+                func tree(_ x: CGFloat, _ y: CGFloat, _ scale: CGFloat) {
+                    var trunk = Path()
+                    trunk.move(to: p(x,y)); trunk.addLine(to: p(x+2*scale,y-24*scale))
+                    stroke(trunk,0.16,1.5)
+                    for i in 0..<13 {
+                        let angle = Double(i)*2.39996
+                        let radius = CGFloat(3 + i%5)*scale
+                        let xx = x + CGFloat(cos(angle))*radius*1.9
+                        let yy = y-25*scale + CGFloat(sin(angle))*radius
+                        let rect = CGRect(x:p(xx-5*scale,yy-4*scale).x,y:p(xx-5*scale,yy-4*scale).y,width:10*scale*sx,height:8*scale*sy)
+                        context.fill(Path(ellipseIn:rect),with:.color(tone.opacity(0.11)))
+                    }
+                }
+                for (x,y,k) in [(8.0,99.0,1.4),(26,99,1.1),(44,100,0.8),(66,100,1.2),(84,100,0.7),(378,99,1.4),(365,100,1.0)] {
+                    tree(x,y,k)
+                }
+                // Stepped whitewashed houses with dark pitched roofs.
+                for (x,w,h) in [(238.0,29.0,29.0),(263,35,38),(294,35,47),(325,36,38),(356,38,31)] {
+                    fill([p(x,98-h),p(x+w,98-h),p(x+w,98),p(x,98)],0.035)
+                    fill([p(x-4,99-h),p(x+w/2,86-h),p(x+w+4,99-h),p(x+w+1,102-h),p(x+w/2,91-h),p(x-1,102-h)],0.19)
+                    for dx in [w*0.21,w*0.66] {
+                        fill([p(x+dx,81-h*0.18),p(x+dx+4,81-h*0.18),p(x+dx+4,94),p(x+dx,94)],0.15)
+                    }
+                    var wall = Path(); wall.move(to:p(x,98-h)); wall.addLine(to:p(x,98)); wall.addLine(to:p(x+w,98))
+                    stroke(wall,0.12)
+                }
+                // The bridge has an open arch and a continuous stone deck.
                 var bridge = Path()
-                bridge.move(to:p(82,104)); bridge.addQuadCurve(to:p(253,104),control:p(167,27))
-                bridge.addLine(to:p(253,113)); bridge.addQuadCurve(to:p(82,113),control:p(167,53))
-                bridge.closeSubpath(); context.fill(bridge,with:.color(orange.opacity(0.16)))
-                for index in 0..<12 {
-                    let x = CGFloat(85 + index*15), t = (x-82)/171
-                    let y = 104 - 154*t*(1-t)
-                    var rail = Path(); rail.move(to:p(x,y)); rail.addLine(to:p(x,y-7))
-                    context.stroke(rail,with:.color(orange.opacity(0.14)),lineWidth:1.5)
+                bridge.move(to:p(87,99)); bridge.addQuadCurve(to:p(248,99),control:p(167,28))
+                bridge.addLine(to:p(248,105)); bridge.addLine(to:p(201,105))
+                bridge.addQuadCurve(to:p(134,105),control:p(167,40))
+                bridge.addLine(to:p(87,105)); bridge.closeSubpath()
+                context.fill(bridge,with:.color(tone.opacity(0.19)))
+                var rail = Path()
+                rail.move(to:p(87,91)); rail.addQuadCurve(to:p(248,91),control:p(167,20))
+                stroke(rail,0.20,1.5)
+                for i in 0...12 {
+                    let x = CGFloat(87+i*13), t = (x-87)/161
+                    let y = 99-142*t*(1-t)
+                    var post = Path(); post.move(to:p(x,y)); post.addLine(to:p(x,y-9))
+                    stroke(post,0.19,1.4)
                 }
-                for i in 0..<10 {
-                    let y = CGFloat(113+i*4)
-                    var water = Path(); water.move(to:p(CGFloat(i%3)*16,y))
-                    water.addQuadCurve(to:p(390-CGFloat(i%4)*18,y+1),control:p(195,y-3))
-                    context.stroke(water,with:.color(orange.opacity(0.07)),lineWidth:1)
+                for i in 0..<24 {
+                    let y = CGFloat(105+i*1.8)
+                    let opacity = max(0.012,0.10-Double(i)*0.0038)
+                    for j in 0..<5 {
+                        let x = CGFloat(j*83 + (i*17+j*9)%24)-10
+                        let w = CGFloat(30+(i*13+j*19)%54)
+                        var ripple = Path(); ripple.move(to:p(x,y))
+                        ripple.addQuadCurve(to:p(min(390,x+w),y+0.4),control:p(x+w/2,y-0.9))
+                        stroke(ripple,opacity,0.8)
+                    }
                 }
-            }.frame(height: 150).padding(.bottom, 12)
+            }.frame(height: 138).padding(.bottom, 12)
         }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
@@ -973,17 +1004,32 @@ private struct DetailPage: View {
                                 Label("车辆运行", systemImage: "steeringwheel").font(.system(size: 19, weight: .bold))
                                 if let stop, let order = validPositions.filter({ $0 <= stop.order }).max(),
                                    let vehicleStation = d.stations.first(where: { $0.order == order }) {
-                                    Text("车辆位置参考：" + vehicleStation.sn).font(.system(size: 14)).foregroundStyle(orange)
+                                    HStack {
+                                        Text("车辆位置参考").font(.system(size: 13)).foregroundStyle(muted)
+                                        Spacer()
+                                        Text(vehicleStation.sn).font(.system(size: 13, weight: .semibold)).foregroundStyle(orange)
+                                    }
                                     let nearby = d.stations.filter { $0.order >= max(d.stations.first?.order ?? 0, order - 1) && $0.order <= min(stop.order + 1, order + 3) }
+                                    Text("还有 \(max(0, stop.order-order)) 站").font(.system(size: 13, weight: .semibold)).foregroundStyle(orange)
+                                        .padding(.horizontal, 12).padding(.vertical, 5)
+                                        .background(ShaoxingTheme.strip, in: Capsule())
+                                        .frame(maxWidth: .infinity)
                                     HStack(alignment: .top, spacing: 0) {
                                         ForEach(nearby) { station in
-                                            VStack(spacing: 5) {
-                                                Image(systemName: station.order == order ? "bus.fill" : "circle.fill")
-                                                    .font(.system(size: station.order == order ? 19 : 10)).frame(height: 24)
-                                                    .foregroundStyle(station.order == order || station.id == stop.id ? orange : muted)
-                                                Rectangle().fill(edge).frame(height: 2)
+                                            VStack(spacing: 4) {
+                                                Image(systemName: "bus.fill")
+                                                    .font(.system(size: 19)).foregroundStyle(orange)
+                                                    .opacity(station.order == order ? 1 : 0)
+                                                    .frame(height: 22)
+                                                ZStack {
+                                                    Rectangle().fill(station.order <= order ? orange : edge).frame(height: 2)
+                                                    Circle().fill(ShaoxingTheme.card).frame(width: 11, height: 11)
+                                                        .overlay { Circle().stroke(station.id == stop.id ? orange : muted, lineWidth: station.id == stop.id ? 3 : 1.5) }
+                                                }.frame(height: 13)
                                                 Text(station.sn).font(.system(size: 12, weight: station.id == stop.id ? .bold : .regular))
                                                     .foregroundStyle(station.id == stop.id ? orange : ink)
+                                                    .multilineTextAlignment(.center)
+                                                    .fixedSize(horizontal: false, vertical: true)
                                             }.frame(maxWidth: .infinity)
                                         }
                                     }
