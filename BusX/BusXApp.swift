@@ -819,6 +819,7 @@ private struct DetailPage: View {
     @State private var nonce = 0
     @State private var expanded = false
     @State private var positionObserved: Date?
+    @State private var schedule: TransitAPI.OfficialSchedule?
 
     init(live: LiveSampleStore, routeKey: String, lineID: String, stationID: String?, order: Int?) {
         self.live = live; self.routeKey = routeKey; self.initialLineID = lineID
@@ -929,7 +930,30 @@ private struct DetailPage: View {
                                 }
                                 Divider()
                                 Text("始发站：" + (d.stations.first?.sn ?? "—")).font(.system(size: 14)).foregroundStyle(muted)
-                                Text("暂无已核实的完整发车时刻表").font(.system(size: 15)).foregroundStyle(muted)
+                                if let schedule, schedule.line_id == d.id,
+                                   schedule.origin == d.stations.first?.sn, schedule.destination == d.destination {
+                                    let groups = ["早上", "上午", "下午", "晚上"]
+                                    ForEach(groups.indices, id: \.self) { index in
+                                        let times = schedule.departures.sorted().filter { value in
+                                            let hour = Int(value.prefix(2)) ?? -1
+                                            return index == 0 ? hour < 8 : index == 1 ? (8..<12).contains(hour) : index == 2 ? (12..<17).contains(hour) : hour >= 17
+                                        }
+                                        if !times.isEmpty {
+                                            HStack(alignment: .top, spacing: 8) {
+                                                Text(groups[index]).font(.system(size: 13, weight: .medium))
+                                                    .foregroundStyle(orange).padding(6).background(ShaoxingTheme.strip, in: Capsule())
+                                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), alignment: .leading, spacing: 9) {
+                                                    ForEach(Array(times.enumerated()), id: \.offset) { _, time in
+                                                        Text(time).font(.system(size: 15, design: .monospaced)).foregroundStyle(ink)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text("官方计划发车时间 · \(schedule.service_date)").font(.system(size: 12)).foregroundStyle(muted)
+                                } else {
+                                    Text("暂无已核实的完整发车时刻表").font(.system(size: 15)).foregroundStyle(muted)
+                                }
                             }
                         }
                         Surface {
@@ -1010,6 +1034,19 @@ private struct DetailPage: View {
                 Button { toggleRide() } label: { Image(systemName: following ? "star.fill" : "star").foregroundStyle(orange) }
                     .accessibilityLabel(following ? "取消关注" : "关注")
             }
+        }
+        .task(id: "\(scenePhase)-\(lineID)") {
+            schedule = nil
+            guard scenePhase == .active, let d = direction, let route,
+                  let origin = d.stations.first?.sn, let api = try? live.api() else { return }
+            // Fetch only when the separate feed has been explicitly enabled by the operator.
+            guard Bundle.main.object(forInfoDictionaryKey: "BusXOfficialScheduleEnabled") as? Bool == true else { return }
+            do {
+                let result = try await api.officialSchedule(lineID: d.id, name: route.originalName ?? route.name,
+                                                             origin: origin, destination: d.destination)
+                try Task.checkCancellation()
+                schedule = result
+            } catch { if !Task.isCancelled { schedule = nil } }
         }
         .task(id: taskKey) { await poll() }
     }

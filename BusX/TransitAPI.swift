@@ -29,6 +29,41 @@ struct TransitAPI {
         case invalidStop, emptyLine, mismatchedLine, incompleteCoverage, realtimeUnavailable
     }
 
+
+    // Independent, explicitly approved official timetable feed. No route fusion.
+    struct OfficialSchedule: Decodable {
+        let line_id: String
+        let name: String
+        let origin: String
+        let destination: String
+        let valid_from: String
+        let valid_through: String
+        let service_date: String
+        let departures: [String]
+        let source: String
+    }
+    func officialSchedule(lineID: String, name: String, origin: String, destination: String,
+                          at date: Date = Date()) async throws -> OfficialSchedule? {
+        try requireID(lineID)
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = formatter.string(from: date)
+        let response: OfficialSchedule
+        do {
+            response = try await get("v1/official-schedules/" + lineID, ["date": day])
+        } catch Failure.http(404) { return nil }
+        guard response.line_id == lineID, response.name == name, response.origin == origin,
+              response.destination == destination, response.source == "shaoxing_official",
+              response.valid_from <= day, day <= response.valid_through, response.service_date == day,
+              !response.departures.isEmpty, response.departures.count <= 1500,
+              response.departures.allSatisfy({ $0.range(of: #"^([01][0-9]|2[0-3]):[0-5][0-9]$"#, options: .regularExpression) != nil })
+        else { throw Failure.invalidResponse }
+        return response
+    }
+
     struct SearchResponse: Codable {
         let lines: [SearchLine]
         let stations: [SearchStop]?
