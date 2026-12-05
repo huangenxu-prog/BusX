@@ -756,7 +756,6 @@ private struct DetailPage: View {
                             .font(.system(size: ShaoxingTheme.TypeSize.subheadline)).foregroundStyle(ink)
                         Spacer(minLength: 0)
                     }
-                    Text("头班、末班为始发时刻").font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(muted)
                 }.padding(.horizontal, ShaoxingTheme.Space.listInset)
                 HStack(spacing: 5) {
                     ForEach(route.directions) { dir in
@@ -777,8 +776,6 @@ private struct DetailPage: View {
                         Spacer(minLength: 4)
                         Button { mapVisible = true } label: { Label("线路地图", systemImage: "map").font(.system(size: ShaoxingTheme.TypeSize.subheadline)) }
                     }.padding(14)
-                    Text("点击站点查看到站预测 · 公交图标为接口返回位置")
-                        .font(.system(size: ShaoxingTheme.TypeSize.footnote)).foregroundStyle(muted).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14)
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(spacing: 0) {
