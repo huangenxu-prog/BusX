@@ -402,7 +402,7 @@ private struct QueryPaper: View {
                     stroke(post,0.19,1.4)
                 }
                 for i in 0..<24 {
-                    let y = CGFloat(105+i*1.8)
+                    let y = 105 + CGFloat(i) * 1.8
                     let opacity = max(0.012,0.10-Double(i)*0.0038)
                     for j in 0..<5 {
                         let x = CGFloat(j*83 + (i*17+j*9)%24)-10
