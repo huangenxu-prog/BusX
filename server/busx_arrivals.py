@@ -1,0 +1,83 @@
+"""Target-stop ETA adapter. No calculated or fabricated arrival predictions."""
+import json
+import math
+import time
+import urllib.request
+import urllib.parse
+from busx_fusion import distance
+
+def resolve_target(c, segment, position):
+    records=c.execute("""SELECT source_id,payload FROM busx_source_mapping
+        WHERE entity_type='segment' AND busx_id=? AND source='chelaile'
+        AND status='verified'""",(segment,)).fetchall()
+    if len(records)!=1: return None
+    source,payload=records[0]
+    if c.execute("""SELECT COUNT(*) FROM busx_source_mapping
+        WHERE entity_type='segment' AND source='chelaile' AND source_id=?
+        AND status='verified'""",(source,)).fetchone()[0]!=1: return None
+    snapshot=c.execute("SELECT payload FROM verified_routes WHERE realtime_line_id=? AND status='verified'",(source,)).fetchone()
+    if not snapshot: return None
+    approval=json.loads(payload or "{}")
+    if approval.get("scope")!="vehicle_direction_only": return None
+    positions=[p for p in approval.get("positions",[]) if p["order"]==position]
+    if len(positions)!=1: return None
+    p=positions[0]
+    # Coordinate proximity alone does not establish a physically verified stop.
+    if p.get("coordinate_status")!="within_30m": return None
+    verified=c.execute("""SELECT COUNT(*) FROM busx_source_mapping
+        WHERE entity_type='station' AND busx_id=? AND source='chelaile'
+        AND source_id=? AND status='verified'""",(p["busx_station_id"],p["source_station_id"])).fetchone()[0]
+    if verified!=1: return None
+    if c.execute("""SELECT COUNT(*) FROM busx_source_mapping
+        WHERE entity_type='station' AND source='chelaile' AND source_id=?
+        AND status='verified'""",(p["source_station_id"],)).fetchone()[0]!=1: return None
+    route=json.loads(snapshot[0])
+    if str(route["line"]["lineId"])!=source: return None
+    expected=[(str(s["order"]),str(s["sId"])) for s in route["stations"] if str(s["order"])!="999"]
+    approved=[(str(x["order"]),str(x["source_station_id"])) for x in approval["positions"]]
+    if expected!=approved: return None
+    row=c.execute("SELECT station_id FROM busx_route_stops WHERE segment_id=? AND position=?",(segment,position)).fetchone()
+    if not row or row[0]!=p["busx_station_id"]: return None
+    lat,lon=p["source_coordinate"]
+    if not (29<=lat<=31 and 119<=lon<=122): return None
+    return {"city_id":"044","line_id":source,"target_order":position,
+            "station_id":p["source_station_id"],"lat":lat,"lng":lon}
+
+def fetch_target(target):
+    url="http://127.0.0.1:8787/v1/lines/realtime?"+urllib.parse.urlencode(target)
+    with urllib.request.urlopen(url,timeout=6) as response:
+        raw=response.read(4_000_001)
+    if len(raw)>4_000_000: raise ValueError("response too large")
+    return json.loads(raw)
+
+def parse_arrivals(target,data,now=None):
+    now=time.time() if now is None else now
+    if str(data["line"]["lineId"])!=target["line_id"] or str(data["targetOrder"])!=str(target["target_order"]):
+        raise ValueError("target mismatch")
+    if data.get("realData") is not True:
+        return {"status":"unavailable","arrivals":None}
+    buses=data["buses"]
+    if not isinstance(buses,list): raise ValueError("invalid buses")
+    arrivals=[]
+    for b in buses:
+        e=b.get("eta")
+        if not isinstance(e,dict): continue
+        try:
+            stamp=float(e["arrivalTime"])/1000
+            seconds=float(e["travelTime"])
+        except (KeyError,TypeError,ValueError,OverflowError): continue
+        if not (math.isfinite(stamp) and math.isfinite(seconds) and
+                now<=stamp<=now+7200 and 0<=seconds<=7200 and abs(stamp-now-seconds)<=120):
+            continue
+        arrivals.append({"bus_id":str(b.get("busId") or ""),"arrival_epoch":stamp,
+                         "travel_seconds":seconds})
+    arrivals.sort(key=lambda a:a["arrival_epoch"])
+    return {"status":"predicted" if arrivals else ("no_prediction" if buses else "empty"),
+            "received_at":int(now),"arrivals":arrivals}
+
+def query(c,segment,position,getter=fetch_target):
+    target=resolve_target(c,segment,position)
+    if target is None: return {"status":"not_verified","arrivals":None}
+    try: return parse_arrivals(target,getter(target))
+    except (OSError,ValueError,TypeError,KeyError,OverflowError):
+        return {"status":"unavailable","arrivals":None}
