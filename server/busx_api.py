@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, parse_qs, unquote
 from busx_fusion import distance
 from busx_live import LiveCache
+from busx_arrivals import ArrivalCache
 import threading
 
 def rows(c, sql, args=()):
@@ -25,11 +26,12 @@ def search_term(q):
     if len(v)>100: raise ValueError("q")
     return "%"+v.replace("!","!!").replace("%","!%").replace("_","!_")+"%"
 
-def dispatch(c,path,q,live_cache=None):
+def dispatch(c,path,q,live_cache=None,arrival_cache=None):
     limit=integer(q,"limit",50,1,100)
     offset=integer(q,"offset",0,0,100000)
     if path=="/v1/health":
-        return 200,{"status":"ok","database":"staging","live_enabled":False,
+        return 200,{"status":"ok","database":"staging","live_enabled":live_cache is not None,
+            "arrival_enabled":arrival_cache is not None,
             "route_coverage":c.execute("SELECT COUNT(DISTINCT segment_id) FROM busx_route_stops").fetchone()[0]}
     if path=="/v1/lines":
         return 200,{"items":rows(c,"""SELECT l.id,l.official_id,l.name,l.status,
@@ -61,6 +63,14 @@ def dispatch(c,path,q,live_cache=None):
         if not items: return 404,{"error":"not_found"}
         return 200,{"line":items[0],"segments":rows(c,"""SELECT id,official_id,start_name,end_name,status
             FROM busx_segments WHERE line_id=? ORDER BY id""",(lid,))}
+    if len(parts)==4 and parts[:2]==["v1","segments"] and parts[3]=="arrivals":
+        sid=parts[2]
+        position=integer(q,"position",0,1,998)
+        if not c.execute("SELECT 1 FROM busx_segments WHERE id=?",(sid,)).fetchone():
+            return 404,{"error":"not_found"}
+        if arrival_cache is None:
+            return 200,{"status":"not_verified","arrivals":None}
+        return 200,arrival_cache.get(c,sid,position)
     if len(parts)==4 and parts[:2]==["v1","segments"] and parts[3]=="live":
         sid=parts[2]
         if not c.execute("SELECT 1 FROM busx_segments WHERE id=?",(sid,)).fetchone():
@@ -120,15 +130,18 @@ def main():
     p.add_argument("--enable-live",action="store_true",help="enable verified directions only")
     args=p.parse_args()
     live_cache=LiveCache() if args.enable_live else None
+    arrival_cache=ArrivalCache() if args.enable_live else None
+    if live_cache is not None:
+        arrival_cache.slots=live_cache.slots
     with closing(open_db(args.db)) as c:
-        dispatch(c,"/v1/health",{})
+        dispatch(c,"/v1/health",{},live_cache,arrival_cache)
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             try:
                 u=urlsplit(self.path)
                 if len(self.path)>4096: raise ValueError("request length")
                 with closing(open_db(args.db)) as c:
-                    code,data=dispatch(c,unquote(u.path),parse_qs(u.query,max_num_fields=20),live_cache)
+                    code,data=dispatch(c,unquote(u.path),parse_qs(u.query,max_num_fields=20),live_cache,arrival_cache)
             except (ValueError,KeyError,OverflowError):
                 code,data=400,{"error":"invalid_request"}
             except sqlite3.Error:
