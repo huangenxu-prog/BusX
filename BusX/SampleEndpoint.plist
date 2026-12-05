@@ -5,8 +5,8 @@
     <key>endpoint</key>
     <string>https://ts-api.tundrey.com</string>
     <key>fusion_endpoint</key>
-    <string>https://8.153.96.190/busx/</string>
+    <string></string>
     <key>purpose</key>
-    <string>Operator-hosted BusX fusion service; legacy endpoint retained for rollback.</string>
+    <string>Legacy realtime endpoint comparison build; fusion service remains deployed.</string>
 </dict>
 </plist>

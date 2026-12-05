@@ -109,6 +109,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
           cmp BusX/SampleEndpoint.plist build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist || python3 -c 'import plistlib; a="BusX/SampleEndpoint.plist"; b="build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist"; assert plistlib.load(open(a,"rb"))==plistlib.load(open(b,"rb"))'
           /usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
+          echo 'Empty fusion endpoint selects legacy realtime comparison mode'
       - name: Package unsigned IPA
         if: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[compile-only]')) || (github.event_name == 'workflow_dispatch' && inputs.package_ipa) }}
         run: |
