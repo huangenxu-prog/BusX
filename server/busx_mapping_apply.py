@@ -9,6 +9,7 @@ from busx_mapping_review import plan
 from busx_backup import transfer
 from busx_maintenance import writer_lock
 from busx_arrivals import resolve_target
+from busx_fusion import approval_matches
 
 def clean(p):
     return {k:v for k,v in p.items() if k!="review_status"}
@@ -17,6 +18,8 @@ def apply_selection(c,review,selection,apply=False):
     c.execute("PRAGMA foreign_keys=ON")
     c.execute("BEGIN IMMEDIATE" if apply else "BEGIN")
     try:
+        if review.get("identity_basis")!="physicalStId":
+            raise ValueError("regenerate review with physical identity")
         fresh=plan(c)
         old={(r["segment_id"],r["source_id"]):r for r in review["directions"]}
         current={(r["segment_id"],r["source_id"]):r for r in fresh["directions"]}
@@ -57,16 +60,17 @@ def apply_selection(c,review,selection,apply=False):
         for sid,source,pos,p in selected:
             mapping=c.execute("""SELECT payload FROM busx_source_mapping WHERE entity_type='segment'
                 AND busx_id=? AND source='chelaile' AND source_id=? AND status='verified'""",(sid,source)).fetchone()
-            if not mapping or json.loads(mapping[0])!=dict(scope="vehicle_direction_only",positions=[clean(x) for x in current[sid,source]["positions"]]):
+            if not mapping or not approval_matches(json.loads(mapping[0]),[clean(x) for x in current[sid,source]["positions"]]):
                 raise ValueError("direction approval changed")
-            a,b=p["busx_station_id"],p["source_station_id"]
-            if c.execute("""SELECT 1 FROM busx_source_mapping WHERE entity_type='station' AND source='chelaile'
+            a,b=p["busx_station_id"],p["physical_station_id"]
+            if not b: raise ValueError("missing physical identity")
+            if c.execute("""SELECT 1 FROM busx_source_mapping WHERE entity_type='station_physical' AND source='chelaile'
                 AND status='verified' AND ((busx_id=? AND source_id<>?) OR (source_id=? AND busx_id<>?))""",(a,b,b,a)).fetchone():
                 raise ValueError("stop mapping conflict")
-            if not c.execute("""SELECT 1 FROM busx_source_mapping WHERE entity_type='station'
+            if not c.execute("""SELECT 1 FROM busx_source_mapping WHERE entity_type='station_physical'
                 AND busx_id=? AND source='chelaile' AND source_id=? AND status='verified'""",(a,b)).fetchone():
                 payload=json.dumps(dict(segment_id=sid,source_id=source,position=pos,stop=p,applied=apply),ensure_ascii=False)
-                c.execute("""INSERT INTO busx_source_mapping VALUES('station',?,'chelaile',?,'verified',?)
+                c.execute("""INSERT INTO busx_source_mapping VALUES('station_physical',?,'chelaile',?,'verified',?)
                     ON CONFLICT(entity_type,busx_id,source,source_id) DO UPDATE SET status='verified',payload=excluded.payload""",(a,b,payload))
                 pairs.add((a,b))
             if c.execute("SELECT 1 FROM sqlite_master WHERE name='busx_stop_recheck'").fetchone():
