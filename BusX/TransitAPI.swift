@@ -10,8 +10,9 @@ struct TransitAPI {
     let baseURL: URL
     let cityID: String
     private let session: URLSession
+    let fusionMode: Bool
 
-    init(baseURL: URL, cityID: String = "044", session: URLSession = .shared) throws {
+    init(baseURL: URL, cityID: String = "044", session: URLSession = .shared, fusionMode: Bool = false) throws {
         guard baseURL.scheme?.lowercased() == "https",
               baseURL.host != nil, baseURL.user == nil, baseURL.password == nil,
               baseURL.query == nil, baseURL.fragment == nil else {
@@ -20,11 +21,12 @@ struct TransitAPI {
         self.baseURL = baseURL
         self.cityID = cityID
         self.session = session
+        self.fusionMode = fusionMode
     }
 
     enum Failure: Error {
         case invalidEndpoint, invalidResponse, http(Int), oversizedResponse
-        case invalidStop, emptyLine, mismatchedLine
+        case invalidStop, emptyLine, mismatchedLine, incompleteCoverage, realtimeUnavailable
     }
 
     struct SearchResponse: Codable {
@@ -39,7 +41,7 @@ struct TransitAPI {
         let directions: [SearchDirection]?
     }
     struct SearchDirection: Codable, Hashable {
-        let direction: Int
+        let direction: Int?
         let lineId: String
         let startSn: String
         let endSn: String
@@ -54,6 +56,8 @@ struct TransitAPI {
         let lastTime: String?
         let price: String?
         let stationsNum: Int?
+        var catalogId: String? = nil
+        var legacySourceId: String? = nil
     }
     struct Station: Codable, Identifiable, Hashable {
         let order: Int
@@ -135,6 +139,7 @@ struct TransitAPI {
         let firstTime: String?
         let lastTime: String?
         let price: String?
+        var catalogId: String? = nil
     }
     struct SearchStop: Codable, Hashable, Identifiable {
         let sId: String
@@ -156,13 +161,13 @@ struct TransitAPI {
         var id: String { sId }
     }
 
-    private func get<T: Decodable>(_ path: String, _ params: [String: String]) async throws -> T {
+    private func get<T: Decodable>(_ path: String, _ params: [String: String], repeated: [URLQueryItem] = []) async throws -> T {
         guard var url = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false) else {
             throw Failure.invalidEndpoint
         }
         var query = params
-        query["city_id"] = cityID
-        url.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) }
+        if !fusionMode { query["city_id"] = cityID }
+        url.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) } + repeated
         guard let target = url.url else { throw Failure.invalidEndpoint }
         var request = URLRequest(url: target)
         request.timeoutInterval = 20
@@ -176,20 +181,24 @@ struct TransitAPI {
     }
 
     func search(_ keyword: String) async throws -> SearchResponse {
-        try await get("v1/search", ["keyword": keyword])
+        if fusionMode { return try await fusionSearch(keyword) }
+        return try await get("v1/search", ["keyword": keyword])
     }
 
     func stopDetail(physicalID: String, namesakeID: String?) async throws -> StopDetail {
+        if fusionMode { return try await fusionStop(physicalID) }
         var params = ["physical_st_id": physicalID]
         if let namesakeID, !namesakeID.isEmpty { params["namesake_st_id"] = namesakeID }
         return try await get("v1/stops/detail", params)
     }
 
     func searchMore(_ keyword: String) async throws -> SearchResponse {
-        try await get("v1/search/more", ["keyword": keyword, "type": "1"])
+        if fusionMode { return try await fusionSearch(keyword) }
+        return try await get("v1/search/more", ["keyword": keyword, "type": "1"])
     }
 
-    func detail(lineID: String) async throws -> Detail {
+    func detail(lineID: String, includeLive: Bool = false, legacy: Bool = false) async throws -> Detail {
+        if fusionMode { return try await fusionDetail(lineID, includeLive: includeLive, legacy: legacy) }
         let result: Detail = try await get("v1/lines/detail", ["line_id": lineID])
         guard result.empty != true, let line = result.line,
               let stations = result.stations, !stations.isEmpty else { throw Failure.emptyLine }
@@ -199,6 +208,7 @@ struct TransitAPI {
 
     // Queries public station coordinates, not the user's exact position.
     func realtime(lineID: String, stop: Station) async throws -> Realtime {
+        if fusionMode { return try await fusionRealtime(lineID, stop: stop) }
         guard let lat = stop.wgsLat, let lng = stop.wgsLng,
               (-90...90).contains(lat), (-180...180).contains(lng), stop.order > 0,
               !stop.sId.isEmpty else { throw Failure.invalidStop }
@@ -213,6 +223,7 @@ struct TransitAPI {
     }
 
     func refresh(pairs: [(lineID: String, stop: Station)]) async throws -> RefreshResponse {
+        if fusionMode { return try await fusionRefresh(pairs) }
         guard !pairs.isEmpty, pairs.count <= 10, pairs.allSatisfy({ pair in
             !pair.lineID.isEmpty && !pair.stop.sId.isEmpty && pair.stop.order > 0 &&
             !pair.lineID.contains(",") && !pair.lineID.contains(";") &&
@@ -227,8 +238,267 @@ struct TransitAPI {
     func nearby(latitude: Double, longitude: Double, limit: Int = 5) async throws -> NearbyResponse {
         guard (-90...90).contains(latitude), (-180...180).contains(longitude),
               (1...20).contains(limit) else { throw Failure.invalidStop }
+        if fusionMode {
+            let response: FusionItems<FusionStop> = try await get("v1/stops/nearby", [
+                "lat": String(latitude), "lng": String(longitude), "limit": String(limit), "radius": "1500"
+            ])
+            return NearbyResponse(stops: response.items.map {
+                NearbyStop(sId: $0.id, sn: $0.name, distance: $0.distance_m, isSubway: false,
+                           physicalStId: $0.id, namesakeStId: nil, lines: nil)
+            })
+        }
         return try await get("v1/stops/nearby", [
             "lat": String(latitude), "lng": String(longitude), "limit": String(limit)
         ])
+    }
+}
+
+
+// The compatibility layer keeps the view-facing model unchanged. IDs returned
+// by the fusion API are BusX IDs, not upstream query or physical-platform IDs.
+extension TransitAPI {
+    private struct FusionItems<T: Decodable>: Decodable { let items: [T] }
+    private struct FusionLine: Decodable {
+        let id: String
+        let name: String
+        let segments: [FusionSegment]?
+    }
+    private struct FusionSegment: Decodable {
+        let id: String
+        let line_id: String?
+        let line_name: String?
+        let start_name: String
+        let end_name: String
+        let first_time: String?
+        let last_time: String?
+        let fare: String?
+        let direction: Int?
+        let reverse_segment_id: String?
+        let legacy_source_id: String?
+        let station_count: Int?
+    }
+    private struct FusionGroup: Decodable {
+        let line: FusionLine
+        let segments: [FusionSegment]
+    }
+    private struct FusionStop: Decodable {
+        let id: String
+        let name: String
+        let latitude: Double?
+        let longitude: Double?
+        let distance_m: Double?
+    }
+    private struct FusionOccurrence: Decodable {
+        let position: Int
+        let station_id: String
+        let name: String
+        let latitude: Double?
+        let longitude: Double?
+    }
+    private struct FusionDetail: Decodable {
+        let segment: FusionSegment
+        let stations: [FusionOccurrence]
+        let official_retirement: Bool
+    }
+    private struct FusionStopRoute: Decodable {
+        let segment_id: String
+        let line_id: String
+        let name: String
+        let position: Int
+        let start_name: String
+        let end_name: String
+        let first_time: String?
+        let last_time: String?
+        let fare: String?
+        let direction: Int?
+    }
+    private struct FusionPlatform: Decodable {
+        let station: FusionStop
+        let items: [FusionStopRoute]
+    }
+    private struct FusionResolved: Decodable { let segment_id: String }
+    private struct FusionVehicle: Decodable { let bus_id: String; let order: Int? }
+    private struct FusionLive: Decodable {
+        let status: String
+        let vehicles: [FusionVehicle]?
+    }
+    private struct FusionPrediction: Decodable {
+        let bus_id: String
+        let arrival_epoch: Double
+        let travel_seconds: Double
+    }
+    private struct FusionArrival: Decodable {
+        let segment_id: String
+        let position: Int
+        let station_id: String
+        let status: String
+        let received_at: Double?
+        let arrivals: [FusionPrediction]?
+    }
+
+    private func validID(_ id: String) -> Bool {
+        id.hasPrefix("2026") && id.count <= 120 &&
+            id.range(of: #"^2026[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil
+    }
+    private func requireID(_ id: String) throws {
+        guard validID(id) else { throw Failure.invalidStop }
+    }
+    private func fusionSearch(_ keyword: String) async throws -> SearchResponse {
+        async let lineResponse: FusionItems<FusionLine> = get("v1/lines", [
+            "q": keyword, "limit": "50", "include_segments": "1"
+        ])
+        async let stopResponse: FusionItems<FusionStop> = get("v1/stations", [
+            "q": keyword, "limit": "100"
+        ])
+        let (lines, stops) = try await (lineResponse, stopResponse)
+        return SearchResponse(lines: lines.items.filter { validID($0.id) }.map { line in
+            let directions = (line.segments ?? []).filter { validID($0.id) }.map {
+                SearchDirection(direction: $0.direction, lineId: $0.id,
+                                startSn: $0.start_name, endSn: $0.end_name)
+            }
+            return SearchLine(name: line.name, lineId: "line:" + line.id,
+                              isSubway: false, directions: directions)
+        }, stations: stops.items.filter { validID($0.id) }.map {
+            SearchStop(sId: $0.id, sn: $0.name, lat: $0.latitude, lng: $0.longitude,
+                       physicalStId: $0.id, namesakeStId: nil, isSubway: false)
+        })
+    }
+    func fusionDirectory() async throws -> [SearchLine] {
+        guard fusionMode else { return [] }
+        var all: [SearchLine] = []
+        for offset in stride(from: 0, to: 2000, by: 100) {
+            try Task.checkCancellation()
+            let r: FusionItems<FusionLine> = try await get("v1/lines", [
+                "limit": "100", "offset": String(offset), "include_segments": "1"
+            ])
+            all += r.items.filter { validID($0.id) }.map { line in
+                SearchLine(name: line.name, lineId: "line:" + line.id, isSubway: false,
+                           directions: (line.segments ?? []).filter { validID($0.id) }.map {
+                    SearchDirection(direction: $0.direction, lineId: $0.id,
+                                    startSn: $0.start_name, endSn: $0.end_name)
+                })
+            }
+            if r.items.count < 100 { return all }
+        }
+        throw Failure.oversizedResponse
+    }
+    private func fusionStop(_ id: String) async throws -> StopDetail {
+        try requireID(id)
+        var routes: [FusionStopRoute] = []
+        var station: FusionStop?
+        for offset in stride(from: 0, to: 1000, by: 100) {
+            let r: FusionPlatform = try await get("v1/stations/" + id + "/routes",
+                                                  ["limit": "100", "offset": String(offset)])
+            guard r.station.id == id else { throw Failure.mismatchedLine }
+            station = r.station
+            routes += r.items
+            if r.items.count < 100 { break }
+            if offset == 900 { throw Failure.oversizedResponse }
+        }
+        guard let station, !routes.isEmpty else { throw Failure.incompleteCoverage }
+        let lines = routes.filter { validID($0.segment_id) && validID($0.line_id) }.map {
+            NearbyLine(lineId: $0.segment_id, name: $0.name, direction: $0.direction,
+                       endSn: $0.end_name, targetOrder: $0.position, targetStationId: id,
+                       preArrivalTime: nil, startSn: $0.start_name, firstTime: $0.first_time,
+                       lastTime: $0.last_time, price: $0.fare, catalogId: "line:" + $0.line_id)
+        }
+        return StopDetail(stations: [StopPlatform(sId: id, sn: station.name,
+                           lat: station.latitude, lng: station.longitude, lines: lines)])
+    }
+    private func fusionDetail(_ input: String, includeLive: Bool, legacy: Bool) async throws -> Detail {
+        let id: String
+        if legacy {
+            let r: FusionResolved = try await get("v1/segments/resolve", ["source_id": input])
+            id = r.segment_id
+        } else if input.hasPrefix("line:") {
+            let group = String(input.dropFirst(5))
+            try requireID(group)
+            let r: FusionGroup = try await get("v1/lines/" + group, [:])
+            guard r.line.id == group, let first = r.segments.first(where: { ($0.station_count ?? 0) > 0 }) else {
+                throw Failure.emptyLine
+            }
+            id = first.id
+        } else { id = input }
+        try requireID(id)
+        let r: FusionDetail = try await get("v1/segments/" + id, [:])
+        let s = r.segment
+        guard !r.official_retirement, s.id == id, let group = s.line_id, validID(group),
+              let name = s.line_name, !name.isEmpty, !r.stations.isEmpty,
+              r.stations.enumerated().allSatisfy({ $0.element.position == $0.offset + 1 &&
+                  validID($0.element.station_id) }) else { throw Failure.emptyLine }
+        let line = Line(lineId: id, name: name, direction: s.direction, startSn: s.start_name,
+                        endSn: s.end_name, firstTime: s.first_time, lastTime: s.last_time,
+                        price: s.fare, stationsNum: r.stations.count,
+                        catalogId: "line:" + group, legacySourceId: s.legacy_source_id)
+        let stops = r.stations.map {
+            Station(order: $0.position, sId: $0.station_id, sn: $0.name,
+                    wgsLat: $0.latitude, wgsLng: $0.longitude,
+                    physicalStId: $0.station_id, namesakeStId: nil)
+        }
+        var buses: [Vehicle]? = nil
+        if includeLive {
+            let live: FusionLive = try await get("v1/segments/" + id + "/live", [:])
+            if live.status == "fresh" || live.status == "empty" {
+                buses = (live.vehicles ?? []).filter { v in
+                    v.order.map { (1...stops.count).contains($0) } ?? false
+                }.map { Vehicle(busId: $0.bus_id, order: $0.order, eta: nil, distanceToWaitStn: nil) }
+            }
+        }
+        let reverse = s.reverse_segment_id.flatMap { validID($0) && $0 != id ? ReverseDirection(lineId: $0) : nil }
+        return Detail(line: line, stations: stops, depDesc: nil, preArrivalTime: nil,
+                      buses: buses, reverseDirection: reverse, empty: false)
+    }
+    private func checkTarget(_ id: String, _ stop: Station) throws {
+        try requireID(id); try requireID(stop.sId)
+        guard (1...998).contains(stop.order) else { throw Failure.invalidStop }
+    }
+    private func converted(_ r: FusionArrival, id: String, stop: Station) throws -> [Vehicle] {
+        guard r.segment_id == id, r.position == stop.order, r.station_id == stop.sId else {
+            throw Failure.mismatchedLine
+        }
+        guard ["predicted", "no_prediction", "empty"].contains(r.status) else {
+            throw Failure.realtimeUnavailable
+        }
+        guard r.status == "predicted" else { return [] }
+        let now = Date().timeIntervalSince1970
+        guard let received = r.received_at, received.isFinite,
+              now - received >= -5, now - received <= 60 else { throw Failure.realtimeUnavailable }
+        return (r.arrivals ?? []).compactMap { p in
+            guard !p.bus_id.isEmpty, p.arrival_epoch.isFinite, p.travel_seconds.isFinite,
+                  p.travel_seconds >= 0, p.travel_seconds <= 86400,
+                  p.arrival_epoch >= now, p.arrival_epoch - now <= 86400 else { return nil }
+            return Vehicle(busId: p.bus_id, order: nil,
+                           eta: ETA(travelTime: nil, arrivalTime: Int64((p.arrival_epoch * 1000).rounded()),
+                                    displayTime: nil), distanceToWaitStn: nil)
+        }
+    }
+    private func stubLine(_ id: String) -> Line {
+        Line(lineId: id, name: "", direction: nil, startSn: nil, endSn: nil,
+             firstTime: nil, lastTime: nil, price: nil, stationsNum: nil)
+    }
+    private func fusionRealtime(_ id: String, stop: Station) async throws -> Realtime {
+        try checkTarget(id, stop)
+        let r: FusionArrival = try await get("v1/segments/" + id + "/arrivals",
+                                            ["position": String(stop.order), "station_id": stop.sId])
+        let buses = try converted(r, id: id, stop: stop)
+        return Realtime(line: stubLine(id), targetOrder: stop.order, realData: true, buses: buses, note: r.status)
+    }
+    private func fusionRefresh(_ pairs: [(lineID: String, stop: Station)]) async throws -> RefreshResponse {
+        guard !pairs.isEmpty, pairs.count <= 10,
+              Set(pairs.map { $0.lineID }).count == pairs.count else { throw Failure.invalidStop }
+        for pair in pairs { try checkTarget(pair.lineID, pair.stop) }
+        let targets = pairs.map { URLQueryItem(name: "target",
+            value: "\($0.lineID),\($0.stop.order),\($0.stop.sId)") }
+        let r: FusionItems<FusionArrival> = try await get("v1/arrivals/batch", [:], repeated: targets)
+        guard r.items.count == pairs.count else { throw Failure.invalidResponse }
+        var lines: [RefreshedLine] = []
+        for (item, pair) in zip(r.items, pairs) {
+            guard item.segment_id == pair.lineID, item.position == pair.stop.order,
+                  item.station_id == pair.stop.sId else { throw Failure.mismatchedLine }
+            if let buses = try? converted(item, id: pair.lineID, stop: pair.stop) {
+                lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: buses))
+            }
+        }
+        return RefreshResponse(lines: lines)
     }
 }

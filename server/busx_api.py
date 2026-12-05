@@ -128,6 +128,8 @@ def enrich_segments(c,segments):
             and norm(s["start_name"])!=norm(s["end_name"])
             and norm(t["start_name"])==norm(s["end_name"]) and norm(t["end_name"])==norm(s["start_name"])]
         s.update({k:v for k,v in m.items() if k not in ("source_reverse_id","matched_source_id")})
+        s["legacy_source_id"]=m.get("matched_source_id")
+        s["station_count"]=c.execute("SELECT COUNT(*) FROM busx_route_stops WHERE segment_id=?",(s["id"],)).fetchone()[0]
         s["reverse_segment_id"]=reverse[0] if len(reverse)==1 else None
         s["operating_status"]="snapshot_only" if m["operating_sources"] else "unknown"
     return segments
@@ -135,18 +137,49 @@ def enrich_segments(c,segments):
 def dispatch(c,path,q,live_cache=None,arrival_cache=None):
     limit=integer(q,"limit",50,1,100)
     offset=integer(q,"offset",0,0,100000)
+    if path=="/v1/segments/resolve":
+        source=q.get("source_id",[""])[0]
+        if not source or len(source)>120: raise ValueError("source_id")
+        matches=[]
+        if table_exists(c,"busx_govern_history"):
+            for sid, in c.execute("""SELECT h.segment_id FROM busx_govern_history h
+                WHERE h.event=(SELECT MAX(x.event) FROM busx_govern_history x WHERE x.segment_id=h.segment_id)
+                AND h.decision IN ('recover','confirmed') AND EXISTS
+                (SELECT 1 FROM json_each(h.evidence,'$.source_ids') WHERE value=?)""",(source,)):
+                if operating_metadata(c,sid).get("matched_source_id")==source:
+                    matches.append(sid)
+        return (200,{"segment_id":matches[0]}) if len(matches)==1 else (404,{"error":"unresolved_source_id"})
     if path=="/v1/arrivals/batch":
         values=q.get("target",[])
         if not 1<=len(values)<=10:
             raise ValueError("target count")
         keys=[]
         for value in values:
-            match=re.fullmatch(r"(2026[A-Za-z0-9_-]+),([1-9][0-9]{0,2})",value)
+            match=re.fullmatch(r"(2026[A-Za-z0-9_-]+),([1-9][0-9]{0,2})(?:,(2026[A-Za-z0-9_-]+))?",value)
             if not match or int(match[2])>=999:
                 raise ValueError("target")
-            keys.append((match[1],int(match[2])))
-        items=arrival_cache.batch(c,keys) if arrival_cache else [
-            {"segment_id":sid,"position":pos,"status":"not_verified","arrivals":None} for sid,pos in keys]
+            keys.append((match[1],int(match[2]),match[3]))
+        c.execute("SAVEPOINT guarded_batch")
+        try:
+            accepted=[]
+            for sid,pos,station in keys:
+                if station is None or c.execute("""SELECT 1 FROM busx_route_stops
+                    WHERE segment_id=? AND position=? AND station_id=?""",(sid,pos,station)).fetchone():
+                    accepted.append((sid,pos))
+            answers=arrival_cache.batch(c,accepted) if arrival_cache and accepted else [
+                {"segment_id":sid,"position":pos,"status":"not_verified","arrivals":None} for sid,pos in accepted]
+            it=iter(answers)
+            items=[]
+            for sid,pos,station in keys:
+                if station is not None and not c.execute("""SELECT 1 FROM busx_route_stops
+                    WHERE segment_id=? AND position=? AND station_id=?""",(sid,pos,station)).fetchone():
+                    item={"segment_id":sid,"position":pos,"status":"target_changed","arrivals":None}
+                else:
+                    item=next(it)
+                if station is not None: item["station_id"]=station
+                items.append(item)
+        finally:
+            c.execute("RELEASE guarded_batch")
         return 200,{"items":items}
     if path=="/v1/health":
         return 200,{"status":"ok","database":"staging","live_enabled":live_cache is not None,
@@ -158,12 +191,17 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
         return " AND s.id NOT IN (SELECT id FROM busx_retired_segments)" if exists else ""
     if path=="/v1/lines":
         active=eligible()
-        return 200,{"items":rows(c,f"""SELECT l.id,l.official_id,l.name,l.status,
+        items=rows(c,f"""SELECT l.id,l.official_id,l.name,l.status,
             (SELECT COUNT(*) FROM busx_segments s WHERE s.line_id=l.id{active}) AS segment_count
             FROM busx_lines l WHERE l.name LIKE ? ESCAPE '!'
             AND EXISTS(SELECT 1 FROM busx_segments s WHERE s.line_id=l.id{active})
-            ORDER BY l.name,l.id LIMIT ? OFFSET ?""",(search_term(q),limit,offset)),
-            "catalog_status":"candidate"}
+            ORDER BY l.name,l.id LIMIT ? OFFSET ?""",(search_term(q),limit,offset))
+        if q.get("include_segments",["0"])[0]=="1":
+            for line in items:
+                line["segments"]=rows(c,f"""SELECT s.id,s.line_id,s.start_name,s.end_name,
+                    (SELECT COUNT(*) FROM busx_route_stops r WHERE r.segment_id=s.id) AS station_count
+                    FROM busx_segments s WHERE s.line_id=?{active} ORDER BY s.id""",(line["id"],))
+        return 200,{"items":items,"catalog_status":"candidate"}
     if path=="/v1/stations":
         return 200,{"items":rows(c,"""SELECT id,official_id,name,latitude,longitude,status
             FROM busx_stations WHERE name LIKE ? ESCAPE '!' ORDER BY name,id LIMIT ? OFFSET ?""",
@@ -193,9 +231,21 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
         position=integer(q,"position",0,1,998)
         if not c.execute("SELECT 1 FROM busx_segments WHERE id=?",(sid,)).fetchone():
             return 404,{"error":"not_found"}
-        if arrival_cache is None:
-            return 200,{"status":"not_verified","arrivals":None}
-        return 200,arrival_cache.get(c,sid,position)
+        station=q.get("station_id",[None])[0]
+        if station is not None and not re.fullmatch(r"2026[A-Za-z0-9_-]+",station):
+            raise ValueError("station_id")
+        c.execute("SAVEPOINT guarded_arrival")
+        try:
+            if station is not None and not c.execute("""SELECT 1 FROM busx_route_stops
+                WHERE segment_id=? AND position=? AND station_id=?""",(sid,position,station)).fetchone():
+                result={"status":"target_changed","arrivals":None}
+            else:
+                result=arrival_cache.get(c,sid,position) if arrival_cache else {"status":"not_verified","arrivals":None}
+            if station is not None:
+                result={**result,"segment_id":sid,"position":position,"station_id":station}
+        finally:
+            c.execute("RELEASE guarded_arrival")
+        return 200,result
     if len(parts)==4 and parts[:2]==["v1","segments"] and parts[3]=="live":
         sid=parts[2]
         if not c.execute("SELECT 1 FROM busx_segments WHERE id=?",(sid,)).fetchone():
@@ -244,6 +294,8 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
             peers=rows(c,f"""SELECT id,official_id,line_id,start_name,end_name,status
                 FROM busx_segments s WHERE line_id=?{eligible()} ORDER BY id""",(items[0]["line_id"],))
             items[0]=next((x for x in enrich_segments(c,peers) if x["id"]==sid),items[0])
+        name=c.execute("SELECT name FROM busx_lines WHERE id=?",(items[0]["line_id"],)).fetchone()
+        items[0]["line_name"]=name[0] if name else None
         return 200,{"segment":items[0],"official_retirement":archived,"stations":stops,"station_status":"static_candidate" if stops else "unavailable",
             "live":{"status":"not_verified","vehicles":None,"arrivals":None}}
     if len(parts)==4 and parts[:2]==["v1","stations"] and parts[3]=="routes":
@@ -261,7 +313,8 @@ def dispatch(c,path,q,live_cache=None,arrival_cache=None):
             m=metadata[key]
             r.update({k:v for k,v in m.items() if k not in ("source_reverse_id","matched_source_id")})
             r["operating_status"]="snapshot_only" if m["operating_sources"] else "unknown"
-        return 200,{"items":routes,"coverage":"partial_static_candidates","live_enabled":False}
+        station=rows(c,"SELECT id,name,latitude,longitude FROM busx_stations WHERE id=?",(sid,))[0]
+        return 200,{"items":routes,"station":station,"coverage":"partial_static_candidates","live_enabled":False}
     return 404,{"error":"not_found"}
 
 def open_db(path):

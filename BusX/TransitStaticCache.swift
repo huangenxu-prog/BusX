@@ -20,9 +20,9 @@ struct TransitStaticCache: Codable {
     var directory: [TransitAPI.SearchLine] = []
     var directoryUpdated: Double = 0
 
-    static var file: URL? {
+    static func file(fusion: Bool) -> URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("busx-shaoxing-static-v1.json")
+            .appendingPathComponent(fusion ? "busx-fusion-static-v1.json" : "busx-shaoxing-static-v1.json")
     }
 
     static func read(_ url: URL?) -> Self? {
@@ -30,9 +30,10 @@ struct TransitStaticCache: Codable {
         return try? JSONDecoder().decode(Self.self, from: bytes)
     }
 
-    static func load() -> Self {
+    static func load(fusion: Bool = false) -> Self {
+        if fusion { return read(file(fusion: true)) ?? Self() }
         let seed = read(Bundle.main.url(forResource: "TransitSeed", withExtension: "json")) ?? Self()
-        guard var local = read(file) else { return seed }
+        guard var local = read(file(fusion: false)) else { return seed }
         for (key, rows) in seed.routes where (seed.updated[key] ?? 0) > (local.updated[key] ?? 0) {
             local.routes[key] = rows; local.updated[key] = seed.updated[key]
         }
@@ -50,8 +51,8 @@ struct TransitStaticCache: Codable {
         directory = map.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    func save() {
-        guard let url = Self.file, let data = try? JSONEncoder().encode(self) else { return }
+    func save(fusion: Bool = false) {
+        guard let url = Self.file(fusion: fusion), let data = try? JSONEncoder().encode(self) else { return }
         try? data.write(to: url, options: .atomic)
     }
 }

@@ -18,6 +18,7 @@ struct StationBoardEntry: Codable, Hashable {
     let order: Int?
     let lat: Double?
     let lng: Double?
+    var catalogID: String? = nil
     var target: TransitAPI.Station? {
         guard let stationID, !stationID.isEmpty, let order, order > 0 else { return nil }
         return .init(order: order, sId: stationID, sn: station, wgsLat: lat, wgsLng: lng,
@@ -26,6 +27,7 @@ struct StationBoardEntry: Codable, Hashable {
 
     static func entries(_ detail: TransitAPI.StopDetail, selectedID: String) -> [Self] {
         var unique: [String: Self] = [:]
+        var ambiguous = Set<String>()
         // Prefer the selected physical platform if a direction appears twice.
         let platforms = detail.stations.sorted { a, b in
             (a.sId == selectedID ? 0 : 1) < (b.sId == selectedID ? 0 : 1)
@@ -39,17 +41,28 @@ struct StationBoardEntry: Codable, Hashable {
                     start: line.startSn, destination: line.endSn ?? "终点待确认",
                     first: line.firstTime ?? "—", last: line.lastTime ?? "—", fare: line.price ?? "—",
                     station: platform.sn, stationID: targetID, order: line.targetOrder,
-                    lat: platform.lat, lng: platform.lng)
+                    lat: platform.lat, lng: platform.lng, catalogID: line.catalogId)
+                if line.catalogId != nil, let old = unique[line.lineId],
+                   old.order != entry.order || old.stationID != entry.stationID {
+                    ambiguous.insert(line.lineId)
+                }
                 if unique[line.lineId] == nil || (unique[line.lineId]?.target == nil && entry.target != nil) {
                     unique[line.lineId] = entry
                 }
             }
         }
-        return unique.values.sorted { $0.lineID < $1.lineID }
+        return unique.values.map { entry in
+            guard ambiguous.contains(entry.lineID) else { return entry }
+            return Self(lineID: entry.lineID, name: entry.name, direction: entry.direction,
+                        start: entry.start, destination: entry.destination, first: entry.first, last: entry.last,
+                        fare: entry.fare, station: entry.station, stationID: nil, order: nil,
+                        lat: entry.lat, lng: entry.lng, catalogID: entry.catalogID)
+        }.sorted { $0.lineID < $1.lineID }
     }
 
     static func groupKey(_ entry: Self, directory: [TransitAPI.SearchLine]) -> String {
         let label = entry.name.hasSuffix("路") ? String(entry.name.dropLast()) : entry.name
+        if let group = entry.catalogID { return label + "|" + group }
         if let line = directory.first(where: { line in
             line.lineId == entry.lineID || (line.directions ?? []).contains { $0.lineId == entry.lineID }
         }) {
@@ -91,9 +104,10 @@ final class StationBoardStore: ObservableObject {
     private var directory: [TransitAPI.SearchLine] = []
     private var groups: [String: [StationBoardEntry]] = [:]
 
+    private var fusionMode = false
     private var cacheURL: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("busx-current-station-v1.json")
+            .appendingPathComponent(fusionMode ? "busx-fusion-station-v1.json" : "busx-current-station-v1.json")
     }
 
     func select(_ id: String?) {
@@ -201,6 +215,7 @@ final class StationBoardStore: ObservableObject {
         guard let api = try? live.api() else {
             status = "公交服务未配置"; return
         }
+        fusionMode = api.fusionMode
         stationTitle = "正在查找附近站台"; status = "正在加载本站公交"
         do {
             // Approximate coordinates are sent to the configured transit service.
@@ -229,11 +244,11 @@ final class StationBoardStore: ObservableObject {
             guard token == id else { return }
             let actual = StationBoardEntry.entries(detail, selectedID: selected.sId)
             setRows(actual); publish(Date()); saveCache(selected)
-            if actual.isEmpty { status = "本站暂无公交线路"; return }
+            if actual.isEmpty { status = fusionMode ? "本站线路尚未覆盖" : "本站暂无公交线路"; return }
             while !Task.isCancelled && token == id {
                 await refresh(api, id: id)
                 guard token == id, !Task.isCancelled else { return }
-                status = failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" : "本站 \(routes.count) 条线路 · 部分更新失败"
+                status = failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" : "本站 \(routes.count) 条线路 · 部分实时数据不可用"
                 for _ in 0..<4 {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
                     guard token == id else { return }

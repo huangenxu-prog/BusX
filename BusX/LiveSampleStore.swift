@@ -21,17 +21,20 @@ final class LiveSampleStore: ObservableObject {
     @Published private(set) var stationTitle = "平水开发区站（样例）"
     @Published private(set) var directory: [TransitAPI.SearchLine] = []
     @Published private(set) var catalogRevision = 0
+    private let fusionMode: Bool
+    private var overrideKey: String { fusionMode ? "busx-fusion-station-overrides-v1" : "busx-station-overrides-v1" }
     private var cache: TransitStaticCache
     private var catalog: [String: [TransitAPI.Detail]] = [:]
     private var warmFailures: [String: Date] = [:]
     private var activeKeys: Set<String> = []
 
     init() {
-        let loaded = TransitStaticCache.load()
+        fusionMode = !(Self.configuration()["fusion_endpoint"] ?? "").isEmpty
+        let loaded = TransitStaticCache.load(fusion: fusionMode)
         cache = loaded
         directory = loaded.directory
         catalog = loaded.routes.mapValues { $0.map { $0.detail } }
-        overrides = UserDefaults.standard.dictionary(forKey: "busx-station-overrides-v1") as? [String: String] ?? [:]
+        overrides = UserDefaults.standard.dictionary(forKey: overrideKey) as? [String: String] ?? [:]
         publish(now: Date())
     }
 
@@ -41,7 +44,7 @@ final class LiveSampleStore: ObservableObject {
         catalog[key] = rows.map { $0.detail }
         cache.routes[key] = rows
         cache.updated[key] = Date().timeIntervalSince1970
-        cache.save()
+        cache.save(fusion: fusionMode)
         publish(now: Date())
         catalogRevision += 1
     }
@@ -49,6 +52,14 @@ final class LiveSampleStore: ObservableObject {
     func warm(followed: Set<String>) async {
         guard let api = try? api() else { return }
         let now = Date()
+        if fusionMode && (directory.isEmpty || now.timeIntervalSince1970 - cache.directoryUpdated > 86400) {
+            if let lines = try? await api.fusionDirectory(), !Task.isCancelled {
+                cache.directory = lines
+                cache.directoryUpdated = now.timeIntervalSince1970
+                directory = lines
+                cache.save(fusion: true)
+            }
+        }
         let keys = Self.sampleRoutes.filter { followed.contains($0) } + followed.subtracting(Self.sampleRoutes).sorted()
         for key in keys {
             if Task.isCancelled { return }
@@ -57,7 +68,7 @@ final class LiveSampleStore: ObservableObject {
             if let failure = warmFailures[key], now.timeIntervalSince(failure) < 180 { continue }
             guard let id = Self.seeds[key] ?? key.split(separator: "|", maxSplits: 1).last.map(String.init) else { continue }
             do {
-                let pair = try await details(for: id, using: api)
+                let pair = try await details(for: id, using: api, legacy: fusionMode && !id.hasPrefix("line:"))
                 try Task.checkCancellation()
                 record(pair, key: key)
                 warmFailures.removeValue(forKey: key)
@@ -81,7 +92,7 @@ final class LiveSampleStore: ObservableObject {
     private func rememberDirectory(_ lines: [TransitAPI.SearchLine]) {
         cache.mergeDirectory(lines)
         directory = cache.directory
-        cache.save()
+        cache.save(fusion: fusionMode)
     }
     private var snapshots: [String: Snapshot] = [:]
     private var errors = Set<String>()
@@ -89,29 +100,36 @@ final class LiveSampleStore: ObservableObject {
     private var overrides: [String: String] = [:]
     private var generation = UUID()
 
-    func api() throws -> TransitAPI {
+    private static func configuration() -> [String: String] {
         guard let resource = Bundle.main.url(forResource: "SampleEndpoint", withExtension: "plist"),
               let data = try? Data(contentsOf: resource),
-              let config = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: String],
-              let value = config["endpoint"], let url = URL(string: value), !value.isEmpty else {
+              let config = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: String] else { return [:] }
+        return config
+    }
+
+    func api() throws -> TransitAPI {
+        let config = Self.configuration()
+        guard let value = config[fusionMode ? "fusion_endpoint" : "endpoint"],
+              let url = URL(string: value), !value.isEmpty else {
             throw TransitAPI.Failure.invalidEndpoint
         }
-        return try TransitAPI(baseURL: url)
+        return try TransitAPI(baseURL: url, fusionMode: fusionMode)
     }
 
     static func name(_ key: String) -> String {
         String(key.split(separator: "|", maxSplits: 1).first ?? Substring(key))
     }
 
-    private func details(for lineID: String, using api: TransitAPI) async throws -> [TransitAPI.Detail] {
-        let forward = try await api.detail(lineID: lineID)
+    private func details(for lineID: String, using api: TransitAPI, legacy: Bool = false) async throws -> [TransitAPI.Detail] {
+        let forward = try await api.detail(lineID: lineID, legacy: legacy)
         try Task.checkCancellation()
         var pair = [forward]
-        if let reverse = forward.reverseDirection?.lineId, reverse != lineID {
+        if let reverse = forward.reverseDirection?.lineId, reverse != forward.line?.lineId {
             try await Task.sleep(nanoseconds: 400_000_000)
-            let other = try await api.detail(lineID: reverse)
-            try Task.checkCancellation()
-            pair.append(other)
+            if let other = try? await api.detail(lineID: reverse) {
+                try Task.checkCancellation()
+                if !api.fusionMode || other.line?.catalogId == forward.line?.catalogId { pair.append(other) }
+            } else { try Task.checkCancellation() }
         }
         return pair
     }
@@ -123,9 +141,27 @@ final class LiveSampleStore: ObservableObject {
         let pair = try await details(for: lineID, using: api())
         let ids = pair.compactMap { $0.line?.lineId }.sorted()
         guard let first = ids.first else { throw TransitAPI.Failure.emptyLine }
-        let key = Self.seeds.first(where: { ids.contains($0.value) })?.key ??
-            Self.normalized(label) + "|" + first
-        record(pair, key: key)
+        let key: String
+        if fusionMode {
+            let sourceIDs = Set(pair.compactMap { $0.line?.legacySourceId })
+            let group = pair.first?.line?.catalogId
+            let stored = UserDefaults.standard.string(forKey: "pingshuiSampleFollowedRoutes") ?? Self.sampleRoutes.joined(separator: ",")
+            let oldKeys = stored.split(separator: ",").map(String.init).sorted()
+            let existing = oldKeys.first { old in
+                let id = Self.seeds[old] ?? old.split(separator: "|", maxSplits: 1).last.map(String.init)
+                return id.map { sourceIDs.contains($0) || $0 == group } ?? false
+            }
+            key = existing ?? (Self.normalized(label) + "|" + (group ?? first))
+        } else {
+            key = Self.seeds.first(where: { ids.contains($0.value) })?.key ??
+                Self.normalized(label) + "|" + first
+        }
+        // Retain previously loaded directions in the same route group.
+        let prior = (catalog[key] ?? []).filter { old in
+            guard let id = old.line?.lineId else { return false }
+            return !ids.contains(id) && (!fusionMode || old.line?.catalogId == pair.first?.line?.catalogId)
+        }
+        record(pair + prior, key: key)
         return key
     }
 
@@ -138,7 +174,7 @@ final class LiveSampleStore: ObservableObject {
         if catalog[key] != nil { return }
         let id = Self.seeds[key] ?? key.split(separator: "|", maxSplits: 1).last.map(String.init)
         guard let id, !id.isEmpty else { throw TransitAPI.Failure.emptyLine }
-        let pair = try await details(for: id, using: api)
+        let pair = try await details(for: id, using: api, legacy: fusionMode && !id.hasPrefix("line:"))
         try Task.checkCancellation()
         catalog[key] = pair
     }
@@ -175,7 +211,7 @@ final class LiveSampleStore: ObservableObject {
 
     func chooseStation(lineID: String, station: TransitAPI.Station?) {
         overrides[lineID] = station?.id
-        UserDefaults.standard.set(overrides, forKey: "busx-station-overrides-v1")
+        UserDefaults.standard.set(overrides, forKey: overrideKey)
         snapshots.removeValue(forKey: lineID)
         errors.remove(lineID)
         publish(now: Date())
@@ -306,7 +342,13 @@ final class LiveSampleStore: ObservableObject {
 
     func currentDetail(lineID: String) async throws -> TransitAPI.Detail {
         let api = try api()
-        return try await api.detail(lineID: lineID)
+        let detail = try await api.detail(lineID: lineID, includeLive: true)
+        if fusionMode, let old = catalog.values.flatMap({ $0 }).first(where: { $0.line?.lineId == lineID }) {
+            guard old.stations?.map({ $0.id }) == detail.stations?.map({ $0.id }) else {
+                throw TransitAPI.Failure.mismatchedLine
+            }
+        }
+        return detail
     }
 
     func lookup(_ keyword: String) async throws -> TransitAPI.SearchResponse {
