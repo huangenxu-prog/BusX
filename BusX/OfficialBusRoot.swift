@@ -320,7 +320,11 @@ struct OfficialBusRoot: View {
                                 let sample = store.events.filter { $0["line_id"] == route.lineID && $0["up_downgoing"] == route.direction }
                                 if sample.isEmpty { Text("抽查范围暂无匹配") }
                                 ForEach(Array(sample.enumerated()), id: \.offset) { _, row in
-                                    Text((row["leave_stationtime"] ?? "—") + " · 站点 " + (row["station_id"] ?? "—") + " · 标识 " + (row["leave_uniquelogo"] ?? "—"))
+                                    let eventTime = row["leave_stationtime"] ?? "—"
+                                    let stationID = row["station_id"] ?? "—"
+                                    let eventID = row["leave_uniquelogo"] ?? "—"
+                                    let label = "\(eventTime) · 站点 \(stationID) · 标识 \(eventID)"
+                                    Text(label)
                                 }
                             }
                         }.navigationTitle(route.name).navigationBarTitleDisplayMode(.inline)
