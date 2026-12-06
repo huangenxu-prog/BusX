@@ -17,11 +17,11 @@ from zoneinfo import ZoneInfo
 from ingest import open_stage,import_snapshot
 from analyze import analyze,atomic_json
 
-def run(source,root,end,days=14):
+def run(source,root,end,days=7):
     source=Path(source).resolve();root=Path(root).resolve()
     if root==source or source in root.parents or root in source.parents:
         raise ValueError("analysis and source directories must be separate")
-    if not 1<=days<=14:raise ValueError("analysis window must be 1-14 days")
+    if not 1<=days<=7:raise ValueError("analysis window must be 1-7 days")
     root.mkdir(parents=True,exist_ok=True)
     with (root/"analysis.lock").open("a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -54,7 +54,7 @@ def main():
     p.add_argument("--source",type=Path,required=True)
     p.add_argument("--root",type=Path,required=True)
     p.add_argument("--end",type=dt.date.fromisoformat)
-    p.add_argument("--days",type=int,default=14)
+    p.add_argument("--days",type=int,default=7)
     a=p.parse_args()
     end=a.end or dt.datetime.now(ZoneInfo("Asia/Shanghai")).date()
     print(json.dumps(run(a.source,a.root,end,a.days),ensure_ascii=False))
