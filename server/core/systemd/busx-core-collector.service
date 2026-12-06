@@ -1,0 +1,10 @@
+[Unit]
+Description=BusX independent government event collector
+After=network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/busx-core/current
+ExecStart=/usr/bin/python3 -u /opt/busx-core/current/server/core/collect_events.py --source /opt/busx-data --db /opt/busx-core/data/city_events.db --not-before 2026-12-05 --delay 5
+TimeoutStartSec=infinity
+UMask=0077
