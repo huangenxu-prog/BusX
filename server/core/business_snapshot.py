@@ -14,6 +14,7 @@ from collections import defaultdict,Counter
 from contextlib import closing
 from pathlib import Path
 from paths import paths
+from analyze import atomic_json
 from reconcile import norm
 
 SCHEMA="""
@@ -161,11 +162,26 @@ def materialize(run_dir,dest):
         return meta
     finally:os.unlink(tmp)
 
+def update(run_dir,root):
+    """Build a new immutable candidate DB and replace only the candidate pointer."""
+    run_dir=Path(run_dir).resolve(strict=True);root=Path(root).resolve()
+    if root==run_dir or root in run_dir.parents or run_dir in root.parents:
+        raise ValueError("business and analysis directories must be separate")
+    root.mkdir(parents=True,exist_ok=True)
+    import uuid
+    dest=root/(run_dir.name+"-"+uuid.uuid4().hex+".db")
+    meta=materialize(run_dir,dest)
+    result=dict(meta,run_id=run_dir.name,database=dest.name)
+    atomic_json(root/"latest.json",result)
+    return result
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--run-dir",type=Path,required=True)
-    p.add_argument("--output",type=Path,required=True)
+    g=p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--output",type=Path)
+    g.add_argument("--root",type=Path)
     a=p.parse_args()
-    print(json.dumps(materialize(a.run_dir,a.output),ensure_ascii=False))
+    print(json.dumps(update(a.run_dir,a.root) if a.root else materialize(a.run_dir,a.output),ensure_ascii=False))
 
 if __name__=="__main__":main()
