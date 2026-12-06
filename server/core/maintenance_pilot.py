@@ -34,12 +34,13 @@ def pilot(source,root,as_of):
     store=root/"data"/"city_events.db"
     result=seed(store,[source/"city_events.db",source/"city_events_backfill.db"],as_of)
     atomic_json(root/"seed.json",result)
-    analysis=run(source,root/"analysis",as_of,7,store,True)
+    analysis=run(source,root/"analysis",as_of+dt.timedelta(days=1),7,store,True)
     preview=retention_preview(store,as_of)
     observed={row[0] for row in analysis["observed_days"]}
-    expected={(as_of-dt.timedelta(days=i)).isoformat() for i in range(1,8)}
+    expected={(as_of-dt.timedelta(days=i)).isoformat() for i in range(1,7)}
     report={"status":"pilot_complete_candidate_only","seed":result,
             "analysis":analysis,"missing_completed_days":sorted(expected-observed),
+            "current_day":as_of.isoformat(),"current_day_complete":False,
             "retention":preview,"publication":"disabled"}
     atomic_json(root/"pilot.json",report)
     return report
