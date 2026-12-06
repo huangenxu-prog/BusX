@@ -1099,12 +1099,6 @@ private struct DetailPage: View {
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle(presentationRouteName(route?.name ?? LiveSampleStore.name(routeKey)))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { toggleRide() } label: { Image(systemName: following ? "star.fill" : "star").foregroundStyle(orange) }
-                    .accessibilityLabel(following ? "取消关注" : "关注")
-            }
-        }
         .task(id: "\(scenePhase)-\(lineID)") {
             schedule = nil
             guard scenePhase == .active, let d = direction, let route,
