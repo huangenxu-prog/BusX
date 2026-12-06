@@ -990,11 +990,18 @@ private struct DetailPage: View {
                                         }
                                         if !times.isEmpty {
                                             HStack(alignment: .top, spacing: 8) {
-                                                Text(groups[index]).font(.system(size: 13, weight: .medium))
+                                                Text(groups[index]).font(.system(size: 13, weight: .medium)).fixedSize()
                                                     .foregroundStyle(orange).padding(6).background(ShaoxingTheme.strip, in: Capsule())
-                                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 4), alignment: .leading, spacing: 9) {
+                                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 44), spacing: 8), count: 4), alignment: .leading, spacing: 8) {
                                                     ForEach(Array(times.enumerated()), id: \.offset) { _, time in
-                                                        Text(time).font(.system(size: 15, design: .monospaced)).foregroundStyle(ink)
+                                                        Text(time)
+                                                            .font(.system(size: 15))
+                                                            .monospacedDigit()
+                                                            .lineLimit(1)
+                                                            .minimumScaleFactor(0.8)
+                                                            .fixedSize(horizontal: true, vertical: false)
+                                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                                            .foregroundStyle(ink)
                                                     }
                                                 }
                                             }
