@@ -267,7 +267,8 @@ final class LiveSampleStore: ObservableObject {
             let directions = (catalog[key] ?? []).sorted {
                 ($0.line?.direction ?? 0) < ($1.line?.direction ?? 0)
             }.compactMap { direction($0, now: now) }
-            return directions.isEmpty ? nil : BusRoute(id: key, directions: directions)
+            return directions.isEmpty ? nil : BusRoute(id: key, directions: directions,
+                originalName: catalog[key]?.first?.line?.name)
         }
     }
 

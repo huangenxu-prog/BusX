@@ -6,25 +6,6 @@ import FoundationNetworking
 // Contract: Justintunsday/chelaile-api-server, docs/API.md.
 // The endpoint is provided by the operator; never hard-code a public demo
 // server in the distributed app. The code license does not authorize data use.
-// One shared pacing budget for foreground, discovery and detail requests.
-private actor TransitRequestPacer {
-    static let shared = TransitRequestPacer()
-    private var next = Date.distantPast
-    func acquire() async throws {
-        while true {
-            try Task.checkCancellation()
-            let delay = next.timeIntervalSinceNow
-            if delay <= 0 {
-                next = Date().addingTimeInterval(2.2)
-                return
-            }
-            try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-        }
-    }
-    func backoff() {
-        next = max(next, Date().addingTimeInterval(15))
-    }
-}
 struct TransitAPI {
     let baseURL: URL
     let cityID: String
@@ -265,10 +246,8 @@ struct TransitAPI {
         request.timeoutInterval = 20
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        try await TransitRequestPacer.shared.acquire()
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
-        if http.statusCode == 429 { await TransitRequestPacer.shared.backoff() }
         guard (200..<300).contains(http.statusCode) else { throw Failure.http(http.statusCode) }
         guard data.count <= 4_000_000 else { throw Failure.oversizedResponse }
         return try JSONDecoder().decode(T.self, from: data)
