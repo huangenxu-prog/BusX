@@ -24,7 +24,7 @@ def adopt(db,fetch,page,cutoff,delay=5,sleep=None):
     if load(db,"active") or load(db,"last_sweep"):
         raise ValueError("collector state already exists; do not replace")
     # Check head, intermediate anchors and last committed page against the
-    # imported events. Replay from the last logged page on the next sweep.
+    # imported events. The next sweep rechecks the last logged page before advancing.
     anchors=sorted({1,max(1,page//4),max(1,page//2),max(1,3*page//4),page})
     verified={}
     previous=None
