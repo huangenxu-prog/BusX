@@ -97,6 +97,7 @@ final class StationBoardStore: ObservableObject {
     private var manualID: String?
     private var platformChoices: [TransitAPI.NearbyStop] = []
     private var oppositeIDs = Set<String>()
+    private var discoveredPlatforms: [String: (Date, [TransitAPI.NearbyStop])] = [:]
     var distanceText: String {
         guard let d = nearby.first(where: { $0.id == selectedID })?.distance, d.isFinite, d >= 0 else { return "距离待确认" }
         return "离侬大概 \(Int(d.rounded())) 米"
@@ -342,7 +343,13 @@ final class StationBoardStore: ObservableObject {
                 (manualID == nil ? platforms.min(by: { ($0.distance ?? .greatestFiniteMagnitude) < ($1.distance ?? .greatestFiniteMagnitude) }) : nil) ??
                 platforms.first(where: { $0.sId == anchor.sId }) ?? anchor
             if platforms.count == 1 {
-                let discovered = try await discoverOpposite(selected, detail: detail, api: api, location: location)
+                let discovered: [TransitAPI.NearbyStop]
+                if let cached = discoveredPlatforms[selected.id], Date().timeIntervalSince(cached.0) < 600 {
+                    discovered = cached.1
+                } else {
+                    discovered = try await discoverOpposite(selected, detail: detail, api: api, location: location)
+                    if !discovered.isEmpty { discoveredPlatforms[selected.id] = (Date(), discovered) }
+                }
                 try Task.checkCancellation()
                 guard token == id else { return }
                 platforms.append(contentsOf: discovered.filter { item in !platforms.contains { $0.id == item.id } })
@@ -374,7 +381,7 @@ final class StationBoardStore: ObservableObject {
                 guard token == id, !Task.isCancelled else { return }
                 status = failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" :
                     (fusionMode ? "本站 \(routes.count) 条线路 · 部分实时数据不可用" : "本站 \(routes.count) 条线路 · 部分更新失败")
-                for _ in 0..<4 {
+                for _ in 0..<8 {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
                     guard token == id else { return }
                     publish(Date())

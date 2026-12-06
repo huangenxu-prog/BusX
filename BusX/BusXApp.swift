@@ -198,21 +198,15 @@ struct RootView: View {
         .task(id: scenePhase) {
             if scenePhase == .active { location.locate() } else { location.stop() }
         }
-        .task(id: "\(scenePhase)-\(stored)") {
-            if scenePhase == .active {
-                while !Task.isCancelled {
-                    await live.warm(followed: followed)
-                    do { try await Task.sleep(nanoseconds: 180_000_000_000) } catch { return }
-                }
-            }
-        }
         .onChange(of: location.revision) { _, _ in
             live.updateLocation(location.fix)
         }
-        .task(id: "\(scenePhase)-\(location.revision)-\(board.revision)") {
+        .task(id: "\(scenePhase)-\(location.revision)-\(board.revision)-\(selectedTab == 0 && homePath.isEmpty)") {
             if scenePhase == .active {
                 live.updateLocation(location.fix)
-                await board.run(location: location.fix, live: live)
+                if selectedTab == 0 && homePath.isEmpty {
+                    await board.run(location: location.fix, live: live)
+                }
             }
         }
     }
