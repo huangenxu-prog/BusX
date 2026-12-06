@@ -51,6 +51,26 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(self.get("/v1/directions/"+"f"*64)[0],404)
         self.assertEqual(self.get("/v1/directions/"+self.did+"/stops/1/observations?date=2026-12-05")[1]["status"],"no_observations")
         self.assertEqual(self.get("/v1/status","POST")[0],405)
+    def test_yesterday_reference(self):
+        with sqlite3.connect(self.root/self.name) as c:
+            c.execute("INSERT INTO stops VALUES(?,?,?,?,?)",(self.did,2,"s2","p2","B"))
+            for jid,day,t in (("old","2026-12-04","09:00:00"),("yesterday","2026-12-05","10:15:00"),("today","2026-12-06","11:00:00")):
+                c.execute("INSERT INTO journeys VALUES(?,?,?,?)",(jid,self.did,day,day+"T"+t))
+                c.execute("INSERT INTO observations VALUES(?,?,?,?)",(jid,1,day+"T"+t,"2"))
+                c.execute("INSERT INTO observations VALUES(?,?,?,?)",(jid,2,day+"T10:30:00","1"))
+        prefix="/v1/directions/"+self.did+"/stops/"
+        status,body=self.get(prefix+"1/yesterday-reference?date=2026-12-06")
+        self.assertEqual(status,200)
+        self.assertEqual(body["status"],"candidate_only")
+        self.assertFalse(body["is_realtime"])
+        self.assertEqual(body["source_date"],"2026-12-05")
+        self.assertEqual(body["samples"],[{"observed_at":"2026-12-05T10:15:00","reference_at":"2026-12-06T10:15:00","event_type":"2"}])
+        self.assertEqual(self.get(prefix+"2/yesterday-reference?date=2026-12-06")[1]["samples"][0]["event_type"],"1")
+        self.assertEqual(self.get(prefix+"1/yesterday-reference?date=2026-12-04")[1]["reason"],"no_yesterday_observations")
+        self.assertEqual(self.get(prefix+"1/yesterday-reference?date=2026-12-08")[1]["reason"],"yesterday_outside_snapshot")
+        self.assertEqual(self.get(prefix+"3/yesterday-reference?date=2026-12-06")[0],404)
+        self.assertEqual(self.get(prefix+"0/yesterday-reference?date=2026-12-06")[0],400)
+        self.assertEqual(self.get(prefix+"1/yesterday-reference?date=bad")[0],400)
     def test_invalid_queries(self):
         self.assertEqual(self.get("/v1/routes/search?label=x&label=y")[0],400)
         self.assertEqual(self.get("/v1/directions/"+self.did+"/stops/1/observations?date=bad")[0],400)
