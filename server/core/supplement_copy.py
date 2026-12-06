@@ -26,8 +26,11 @@ def apply_copy(candidate,dest):
             sid=r["segment_id"]
             if dest.execute("SELECT 1 FROM busx_route_stops WHERE segment_id=?",(sid,)).fetchone():
                 raise ValueError("target sequence no longer empty")
-            dest.executemany("INSERT INTO busx_route_stops(segment_id,position,station_id) VALUES(?,?,?)",
-                [(sid,s["position"],s["station_id"]) for s in r["proposed_stops"]])
+            # Follow the existing official static-candidate provenance contract in busx_govern.py.
+            dest.executemany("""INSERT INTO busx_route_stops
+                (segment_id,position,station_id,source,source_order,status)
+                VALUES(?,?,?,'official',?,'static_candidate')""",
+                [(sid,s["position"],s["station_id"],str(s["position"])) for s in r["proposed_stops"]])
         if dest.execute("SELECT count(*) FROM busx_route_stops").fetchone()[0]!=count+expected:
             raise ValueError("unexpected station count")
         after=review(candidate,dest)
