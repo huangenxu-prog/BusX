@@ -61,7 +61,7 @@ struct TransitAPI {
             }
             return line_id == lineID && self.name == name && self.origin == origin &&
                 self.destination == destination && source == "shaoxing_observed_departures" &&
-                service_date == day && day_type == kind(requested) &&
+                service_date == day && ["weekday", "weekend"].contains(day_type) &&
                 Set(sample_dates).count == sample_dates.count && sample_dates.count >= 1 &&
                 sample_dates.count <= 14 &&
                 sample_dates.allSatisfy { value in

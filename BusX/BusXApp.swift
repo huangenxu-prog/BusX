@@ -1000,7 +1000,7 @@ private struct DetailPage: View {
                                             }
                                         }
                                     }
-                                    Text("官方实际始发记录 · \(schedule.day_type == "weekday" ? "工作日" : "周末") · \(schedule.sample_dates.count)天样本").font(.system(size: 12)).foregroundStyle(muted)
+                                    Text("实际始发记录 · \(schedule.day_type == "weekday" ? "工作日" : "周末")样本 · \(schedule.sample_dates.count)天").font(.system(size: 12)).foregroundStyle(muted)
                                     Text("数据截至 \(schedule.sample_dates.max() ?? "—") · 非计划时刻表").font(.system(size: 12)).foregroundStyle(muted)
                                 } else {
                                     Text("暂无可靠发车时间参考").font(.system(size: 15)).foregroundStyle(muted)
