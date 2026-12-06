@@ -14,6 +14,7 @@ import sqlite3
 import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from event_conflicts import ensure,store_page
 
 API = "biz06003059iot07c1005evtrealtimebusarrivaldeparturefy"
 ZONE = ZoneInfo("Asia/Shanghai")
@@ -66,8 +67,6 @@ def parse(rows):
         parsed.append((field(row,"rokey"),field(row,"line_id"),field(row,"station_id"),
                        t.isoformat(sep=" "),field(row,"unique_vehicle"),
                        field(row,"up_downgoing"),field(row,"leave_uniquelogo")))
-    if len({r[0] for r in parsed}) != len(parsed):
-        raise ValueError("duplicate IDs within page")
     if any(a[3] < b[3] for a,b in zip(parsed, parsed[1:])):
         raise ValueError("unexpected page ordering")
     return parsed
@@ -82,6 +81,8 @@ def sweep(db, fetch, cutoff, *, delay=5, sleep=time.sleep, max_pages=None):
     cutoff = dt.date.fromisoformat(cutoff).isoformat()
     if max_pages is not None and max_pages < 1:
         raise ValueError("max_pages must be positive")
+
+    with db:ensure(db)
 
     def get(page):
         rows = parse(fetch(page))
@@ -131,12 +132,12 @@ def sweep(db, fetch, cutoff, *, delay=5, sleep=time.sleep, max_pages=None):
         overlap = state["overlap"] + 1 if prior_ids and prior_ids <= set(state["prior_seen"]) else 0
         state.update(page=page,last_hash=fingerprint(rows),last_oldest=rows[-1][3],
                      older=old,prior_seen=sorted(seen),overlap=overlap)
-        batch = [r for r in rows if r[3][:10] >= cutoff]
-        before = db.total_changes
         with db:
-            db.executemany("INSERT OR IGNORE INTO events VALUES(?,?,?,?,?,?,?)",batch)
-            inserted += db.total_changes - before
+            added,conflicts=store_page(db,rows,cutoff)
+            inserted += added
             save(db,"active",state)
+        if conflicts or len({r[0] for r in rows})!=len(rows):
+            print("page",page,"duplicate_rows",len(rows)-len({r[0] for r in rows}),"conflicting_ids",conflicts,flush=True)
         pages += 1
         if page == 1 or page % 10 == 0:
             print("page",page,"oldest",rows[-1][3],"inserted",inserted,flush=True)
