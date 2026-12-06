@@ -9,6 +9,17 @@ class CopyTests(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         self.c=f.c;self.l=f.l
         self.l.execute("DELETE FROM busx_route_stops WHERE segment_id='s'")
+        # Production-like required provenance fields, deliberately without defaults.
+        self.l.executescript("""
+            ALTER TABLE busx_route_stops RENAME TO old_route_stops;
+            CREATE TABLE busx_route_stops(
+                segment_id TEXT NOT NULL, position INTEGER NOT NULL, station_id TEXT NOT NULL,
+                source TEXT NOT NULL, source_order TEXT NOT NULL, status TEXT NOT NULL,
+                PRIMARY KEY(segment_id,position));
+            INSERT INTO busx_route_stops SELECT segment_id,position,station_id,
+                'official',CAST(position AS TEXT),'static_candidate' FROM old_route_stops;
+            DROP TABLE old_route_stops;
+        """)
         self.l.commit()
 
     def test_apply_and_idempotence(self):
@@ -16,6 +27,7 @@ class CopyTests(unittest.TestCase):
         self.assertEqual(r["added_directions"],1)
         self.assertEqual(r["added_stop_occurrences"],2)
         self.assertEqual(r["after"],{"unique_candidate":1})
+        self.assertEqual(self.l.execute("SELECT source,source_order,status FROM busx_route_stops WHERE segment_id=\'s\' ORDER BY position").fetchall(),[("official","1","static_candidate"),("official","2","static_candidate")])
         self.assertEqual(apply_copy(self.c,self.l)["added_directions"],0)
 
     def test_constraint_rolls_back(self):
