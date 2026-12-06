@@ -1007,8 +1007,8 @@ private struct DetailPage: View {
                                             }
                                         }
                                     }
-                                    Text("实际始发记录 · \(schedule.day_type == "weekday" ? "工作日" : "周末")样本 · \(schedule.sample_dates.count)天").font(.system(size: 12)).foregroundStyle(muted)
-                                    Text("数据截至 \(schedule.sample_dates.max() ?? "—") · 非计划时刻表").font(.system(size: 12)).foregroundStyle(muted)
+                                    Text(departureReferenceNote(schedule))
+                                        .font(.system(size: 12)).foregroundStyle(muted)
                                 } else {
                                     Text("暂无可靠发车时间参考").font(.system(size: 15)).foregroundStyle(muted)
                                 }
@@ -1118,6 +1118,21 @@ private struct DetailPage: View {
             } catch { if !Task.isCancelled { schedule = nil; NSLog("BusX departure reference [%@]: %@", d.id, String(describing: error)) } }
         }
         .task(id: taskKey) { await poll() }
+    }
+    private func departureReferenceNote(_ reference: TransitAPI.DepartureReference) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        formatter.dateFormat = "yyyy-MM-dd"
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = formatter.timeZone
+        if let day = formatter.date(from: reference.service_date),
+           let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
+           reference.sample_dates == [formatter.string(from: yesterday)] {
+            return "根据昨天时间估算，非计划时间表。"
+        }
+        return "根据\(reference.sample_dates.max() ?? "近期")时间估算，非计划时间表。"
     }
     private func arrivalColumn(_ title: String, value: Arrival?, primary: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
