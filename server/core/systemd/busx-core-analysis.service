@@ -1,0 +1,5 @@
+[Unit]
+Description=BusX offline historical candidate analysis
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/busx-core/current/server/core/daily.py --source /opt/busx-data --root /opt/busx-core-analysis
