@@ -51,6 +51,39 @@ class BusinessTests(unittest.TestCase):
         with self.assertRaises(ValueError):observations(self.db,b["id"],1,"2026-12-05")
         self.assertEqual(search(self.db,"不存在"),[])
 
+    def test_aliases_preserve_identity_and_search(self):
+        self.stage.execute("INSERT INTO route_endpoints VALUES(?,?,?,?,?)",
+            (self.base["line_snapshot"],"11","旧11路","A","Z"))
+        self.stage.execute("INSERT INTO station_observations VALUES(?,?,?,?,?,?,?)",
+            (self.base["relation_snapshot"],"11","b","旧B","x","2","pb"))
+        # Same physical ID and event ID, same segment and position.
+        self.rec=recover(self.stage,self.events,self.base)
+        meta=build(self.db,self.stage,self.base,self.rec)
+        self.assertEqual(meta["counts"]["journeys"],4)
+        self.assertEqual(meta["counts"]["directions"],2)
+        self.assertEqual(meta["counts"]["directions_with_route_label_variants"],1)
+        self.assertEqual(meta["counts"]["directions_with_station_label_variants"],1)
+        row=search(self.db,"旧11路")[0]
+        self.assertEqual(row["id"],search(self.db,"11路")[0]["id"])
+        self.assertEqual(set(row["labels"]),{"11路","旧11路"})
+        self.assertEqual(set(detail(self.db,row["id"])["stops"][1]["labels"]),{"B","旧B"})
+
+    def test_different_station_identity_not_merged(self):
+        self.stage.execute("INSERT INTO station_observations VALUES(?,?,?,?,?,?,?)",
+            (self.base["relation_snapshot"],"11","b","B","x","2","different-platform"))
+        self.rec=recover(self.stage,self.events,self.base)
+        meta=build(self.db,self.stage,self.base,self.rec)
+        self.assertEqual(meta["counts"]["directions"],1)
+        self.assertEqual(search(self.db,"11路"),[])
+
+    def test_same_label_different_official_id_not_merged(self):
+        self.stage.execute("INSERT INTO route_endpoints VALUES(?,?,?,?,?)",
+            (self.base["line_snapshot"],"11","10路","A","Z"))
+        build(self.db,self.stage,self.base,self.rec)
+        rows=search(self.db,"10路")
+        self.assertEqual({r["official_id"] for r in rows},{"10","11"})
+        self.assertEqual(len({r["id"] for r in rows}),2)
+
     def test_exact_conflict_exclusion(self):
         j=self.base["directions"][0]["journeys"][0]
         self.rec["ambiguous_claim_keys"]=[["10",j["vehicle"],j["direction"],j["evidence"][0]]]
