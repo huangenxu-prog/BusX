@@ -26,11 +26,17 @@ def prune(c,as_of,apply=False):
             reason="older_sweep_active"
         elif not prior and not active:
             reason="collector_state_missing"
+        deleted_conflict_variants=0
         if apply and not reason:
             deleted=c.execute("DELETE FROM events WHERE event_time<?",(cutoff,)).rowcount
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'event_conflicts\'").fetchone():
+                deleted_conflict_variants=c.execute("""DELETE FROM event_conflicts WHERE id IN (
+                    SELECT q.id FROM event_conflicts q GROUP BY q.id HAVING max(q.event_time)<?
+                    ) AND NOT EXISTS (SELECT 1 FROM events e WHERE e.id=event_conflicts.id)""",(cutoff,)).rowcount
         else:deleted=0
         return {"cutoff_exclusive":cutoff,"expired_rows":expired,"deleted_rows":deleted,
                 "applied":bool(apply and not reason),"deferred_reason":reason,
+                "deleted_conflict_variants":deleted_conflict_variants,
                 "coverage":"unverified"}
 
 def managed(path,as_of,apply=False):
