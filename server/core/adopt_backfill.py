@@ -31,7 +31,7 @@ def adopt(db,fetch,page,cutoff,delay=5,sleep=None):
     for n in anchors:
         rows=parse(fetch(n))
         sleep(delay)
-        if len(rows)!=100 or any(row[3][:10]<cutoff for row in rows):
+        if len(rows)!=100 or len({r[0] for r in rows})!=100 or any(row[3][:10]<cutoff for row in rows):
             raise ValueError("anchor outside expected legacy backfill")
         if previous and rows[0][3]>previous:
             raise ValueError("anchor order changed")
