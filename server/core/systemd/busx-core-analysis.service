@@ -1,5 +1,9 @@
 [Unit]
-Description=BusX offline historical candidate analysis
+Description=BusX managed-store historical candidate analysis
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 /opt/busx-core/current/server/core/daily.py --source /opt/busx-data --root /opt/busx-core-analysis
+WorkingDirectory=/opt/busx-core/current
+ExecStart=/usr/bin/python3 -u /opt/busx-core/current/server/core/managed_analysis.py --source /opt/busx-data --db /opt/busx-core/data/city_events.db --root /opt/busx-core-analysis
+Nice=10
+TimeoutStartSec=infinity
+UMask=0077
