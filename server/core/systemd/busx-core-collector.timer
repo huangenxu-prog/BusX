@@ -1,0 +1,8 @@
+[Unit]
+Description=Retry and refresh BusX government events after each collector run
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=15min
+Unit=busx-core-collector.service
+[Install]
+WantedBy=timers.target
