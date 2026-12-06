@@ -1,0 +1,12 @@
+[Unit]
+Description=BusX candidate-only read-only business API
+[Service]
+Type=simple
+WorkingDirectory=/opt/busx-core/current
+ExecStart=/usr/bin/python3 -u /opt/busx-core/current/server/core/business_http.py --root /opt/busx-core-business --port 18765
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+[Install]
+WantedBy=multi-user.target
