@@ -28,4 +28,12 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(self.c.execute("SELECT count(*) FROM events").fetchone()[0],3)
     def test_missing_state_defers(self):
         self.assertEqual(prune(self.c,self.today,True)["deferred_reason"],"collector_state_missing")
+    def test_conflict_evidence_retention(self):
+        self.c.executescript("""CREATE TABLE event_conflicts(id TEXT,payload TEXT,event_time TEXT,PRIMARY KEY(id,payload));
+        INSERT INTO event_conflicts VALUES('old','a','2026-11-29 23:59:59'),('edge','b','2026-11-29 23:59:59'),
+        ('mixed','a','2026-11-29 23:59:59'),('mixed','b','2026-11-30 01:00:00');""")
+        with self.c:save(self.c,"last_sweep",{"cutoff":"2026-11-30"})
+        r=prune(self.c,self.today,True)
+        self.assertEqual(r["deleted_conflict_variants"],1)
+        self.assertEqual(self.c.execute("SELECT id FROM event_conflicts ORDER BY id").fetchall(),[("edge",),("mixed",),("mixed",)])
 if __name__=="__main__":unittest.main()
