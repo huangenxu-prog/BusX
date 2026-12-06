@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit,parse_qs
 from business_query import metadata,search,detail,observations
+from yesterday_reference import reference
 
 def latest(root):
     root=Path(root).resolve(strict=True)
@@ -30,6 +31,10 @@ def dispatch(c,path,params):
     match=re.fullmatch(r"/v1/directions/([a-f0-9]{64})/stops/([0-9]{1,5})/observations",path)
     if match and set(params)=={"date"}:
         result=observations(c,match[1],int(match[2]),params["date"])
+        return (404 if result["status"]=="unknown_stop" else 200),result
+    match=re.fullmatch(r"/v1/directions/([a-f0-9]{64})/stops/([0-9]{1,5})/yesterday-reference",path)
+    if match and set(params)=={"date"}:
+        result=reference(c,match[1],int(match[2]),params["date"])
         return (404 if result["status"]=="unknown_stop" else 200),result
     return 404,{"status":"unknown_endpoint"}
 
