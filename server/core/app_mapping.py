@@ -43,9 +43,9 @@ def review(candidate,legacy):
                 # Exact identities plus normalized endpoints, not route names.
                 if (norm(start),norm(end))!=(norm(o),norm(d)):continue
                 row["matches"].append({"segment_id":sid,"positions":[{"position":p,"station_id":station,"official_station_id":oid} for p,station,oid in existing]})
+            for match in row["matches"]:claims[match["segment_id"]].append(row)
             if len(row["matches"])==1:
                 row["status"]="unique_candidate"
-                claims[row["matches"][0]["segment_id"]].append(row)
             elif row["matches"]:row["status"]="ambiguous"
             elif not parents:row["status"]="missing_parent"
             elif not any(stops[x[0]] for x in parents):row["status"]="missing_legacy_sequence"
@@ -53,7 +53,8 @@ def review(candidate,legacy):
         out.append(row)
     for rows in claims.values():
         if len(rows)>1:
-            for row in rows:row["status"]="competing_direction"
+            for row in rows:
+                if row["status"]=="unique_candidate":row["status"]="competing_direction"
     return {"status":"mapping_review_only","publication":"disabled",
             "line_snapshot":meta["line_snapshot"],"relation_snapshot":meta["relation_snapshot"],
             "counts":dict(Counter(r["status"] for r in out)),
