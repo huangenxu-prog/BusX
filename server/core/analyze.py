@@ -10,8 +10,10 @@ from contextlib import closing
 from pathlib import Path
 from paths import paths
 from journeys import observed_candidates
+from event_conflicts import filter_for_analysis
 
 def analyze(stage,events,start,end):
+    filter_for_analysis(events)
     if start>=end:raise ValueError("invalid date range")
     snap=stage.execute("SELECT digest FROM active_snapshots WHERE kind='lines'").fetchone()
     if not snap:raise ValueError("missing lines snapshot")
