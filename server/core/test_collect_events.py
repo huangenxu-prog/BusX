@@ -1,6 +1,7 @@
 import sqlite3
 import unittest
 from collect_events import sweep, parse, load
+from event_conflicts import filter_for_analysis
 
 
 def event(i, stamp):
@@ -75,12 +76,36 @@ class CollectorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):self.run_sweep()
         self.assertEqual(load(self.db,"active")["page"],2)
 
-    def test_reject_duplicate_ids_and_missing_identity(self):
+    def test_accept_duplicate_ids_and_reject_missing_identity(self):
         row=event(1,"2026-12-06 06:00:00")
-        with self.assertRaises(ValueError):parse([row,row])
+        self.assertEqual(len(parse([row,row])),2)
         with self.assertRaises(ValueError):parse([dict(row,rokey="")])
         with self.assertRaises(ValueError):parse([dict(row,leave_stationtime="not a time")])
 
+    def test_identical_duplicates_preserve_progress(self):
+        self.pages[1]*=2
+        out=self.run_sweep(2)
+        self.assertEqual(out["inserted"],2)
+        self.assertEqual(load(self.db,"active")["page"],2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM event_conflicts").fetchone()[0],0)
+        self.assertEqual(self.run_sweep()["reason"],"date_boundary")
+
+    def test_conflicting_same_page_quarantined_and_other_rows_continue(self):
+        row=self.pages[1][0]
+        self.pages[1]=[row,dict(row,station_id="different"),event(101,"2026-12-06 05:00:00")]
+        self.assertEqual(self.run_sweep(2)["inserted"],2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM event_conflicts").fetchone()[0],2)
+        self.assertIsNone(self.db.execute("SELECT id FROM events WHERE id='100'").fetchone())
+        self.assertEqual(load(self.db,"active")["page"],2)
+
+    def test_cross_page_conflict_preserves_original_but_excludes_from_analysis(self):
+        self.pages[2]=[dict(self.pages[1][0],station_id="other"),event(99,"2026-12-05 20:00:00")]
+        self.run_sweep(2)
+        self.assertEqual(self.db.execute("SELECT station FROM events WHERE id='100'").fetchone(),("s",))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM event_conflicts").fetchone()[0],2)
+        filter_for_analysis(self.db)
+        self.assertEqual(self.db.execute("SELECT id FROM events").fetchall(),[("99",)])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM main.events").fetchone()[0],2)
 
 if __name__ == "__main__":
     unittest.main()
