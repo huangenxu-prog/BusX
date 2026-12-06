@@ -197,6 +197,12 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         db=connect(dest)
         try:
+            # Finish a long-running sweep across midnight instead of resetting it.
+            active = load(db, "active")
+            if active:
+                previous = dt.date.fromisoformat(active["cutoff"])
+                if a.not_before <= previous <= cutoff:
+                    cutoff = previous
             print(json.dumps(sweep(db,adapter(source),cutoff.isoformat(),
                                    delay=a.delay,max_pages=a.max_pages),ensure_ascii=False))
         finally:
