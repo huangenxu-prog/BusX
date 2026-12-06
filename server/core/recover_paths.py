@@ -205,7 +205,8 @@ def recover(stage, events, baseline):
     return {"schema": 1, "status": "recovery_candidate_only",
             "start": start, "end_exclusive": end,
             "line_snapshot": baseline["line_snapshot"], "relation_snapshot": digest,
-            "observed_event_bounds": bounds, "counts": dict(counts), "directions": directions}
+            "observed_event_bounds": bounds, "counts": dict(counts), "directions": directions,
+            "ambiguous_claim_keys": [list(key) for key, targets in sorted(claims.items()) if len(targets)>1]}
 
 
 def main():
