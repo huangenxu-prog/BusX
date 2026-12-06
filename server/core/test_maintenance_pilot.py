@@ -33,7 +33,11 @@ class MaintenancePilotTests(unittest.TestCase):
             work=root/"pilot"
             report=pilot(src,work,dt.date(2026,12,6))
             self.assertEqual(report["status"],"pilot_complete_candidate_only")
-            self.assertEqual(report["analysis"]["observed_event_bounds"][2],2)
+            self.assertEqual(report["analysis"]["observed_event_bounds"][2],3)
+            self.assertEqual(report["analysis"]["start"],report["seed"]["start"])
+            self.assertEqual(report["analysis"]["end_exclusive"],report["seed"]["end_exclusive"])
+            self.assertFalse(report["current_day_complete"])
+            self.assertNotIn("2026-11-29",report["missing_completed_days"])
             self.assertEqual(report["retention"]["total_rows"],3)
             self.assertFalse(report["retention"]["applied"])
             self.assertEqual(report["publication"],"disabled")
