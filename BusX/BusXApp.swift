@@ -1099,7 +1099,7 @@ private struct DetailPage: View {
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle(presentationRouteName(route?.name ?? LiveSampleStore.name(routeKey)))
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(scenePhase)-\(lineID)") {
+        .task(id: "\(scenePhase)-\(direction?.id ?? "")-\(direction?.stations.first?.sn ?? "")-\(direction?.destination ?? "")-\(nonce)") {
             schedule = nil
             guard scenePhase == .active, let d = direction, let route,
                   let origin = d.stations.first?.sn, let api = try? live.api() else { return }
@@ -1108,7 +1108,7 @@ private struct DetailPage: View {
                                                              origin: origin, destination: d.destination)
                 try Task.checkCancellation()
                 schedule = result
-            } catch { if !Task.isCancelled { schedule = nil } }
+            } catch { if !Task.isCancelled { schedule = nil; NSLog("BusX departure reference [%@]: %@", d.id, String(describing: error)) } }
         }
         .task(id: taskKey) { await poll() }
     }

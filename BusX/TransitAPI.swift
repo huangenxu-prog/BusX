@@ -77,9 +77,15 @@ struct TransitAPI {
         }
     }
 
+    static func validDepartureID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 128 &&
+        id.range(of: #"^[A-Za-z0-9_.-]+$"#, options: .regularExpression) != nil &&
+        id != "." && id != ".."
+    }
+
     func departureReference(lineID: String, name: String, origin: String, destination: String,
                             at date: Date = Date()) async throws -> DepartureReference? {
-        try requireID(lineID)
+        guard Self.validDepartureID(lineID) else { throw Failure.invalidStop }
         let formatter = DateFormatter()
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = Locale(identifier: "en_US_POSIX")
