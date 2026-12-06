@@ -22,22 +22,42 @@ def rows(name):
     return v
 def index():
     names=collections.defaultdict(set)
+    routes=collections.defaultdict(set)
+    segments=collections.defaultdict(set)
     for r in rows("lines_clean.json"):
-        names[route_name(r.get("line_name"))].add(str(r.get("line_id")))
+        lid=str(r.get("line_id"))
+        names[route_name(r.get("line_name"))].add(lid)
+        for key in ("line_up","line_down"):
+            pair=norm(r.get(key)).split("-")
+            if len(pair)==2 and all(pair):
+                routes[lid].add(tuple(pair))
+                segments[lid,str(r.get("id"))].add(tuple(pair))
     groups=collections.defaultdict(list)
     for r in rows("relations_clean.json"):
         lid=str(r.get("line_id")); seg=str(r.get("segmentid"))
         if not r.get("station_dual_order") or not r.get("station_name"): continue
         try: n=int(r["station_number"])
         except (ValueError,TypeError,KeyError): continue
-        groups[lid,seg].append((n,norm(r["station_name"]),str(r["station_dual_order"])))
+        groups[lid,seg,str(r.get("line_type"))].append((n,norm(r["station_name"]),str(r["station_dual_order"])))
     paths=collections.defaultdict(set)
-    for (lid,seg),rs in groups.items():
+    origins=collections.defaultdict(set)
+    for (lid,seg,typ),rs in groups.items():
         rs=sorted(set(rs))
-        if len(rs)<2 or len({r[0] for r in rs})!=len(rs): continue
-        paths[lid].add(tuple((name,sid) for _,name,sid in rs))
-    return names,paths
-NAMES,PATHS=index()
+        if len(rs)<2:continue
+        first=[r for r in rs if r[0]==rs[0][0]]
+        last=[r for r in rs if r[0]==rs[-1][0]]
+        if len(first)!=1 or len(last)!=1:continue
+        path=tuple((name,sid) for _,name,sid in rs)
+        if len({r[0] for r in rs})==len(rs):paths[lid].add(path)
+        for origin,dest in segments.get((lid,seg),set()) or routes[lid]:
+            if same_stop(first[0][1],origin) and same_stop(last[0][1],dest):
+                origins[lid].add((origin,dest,first[0][2]))
+    for lid,ps in paths.items():
+        for p in ps:
+            if any(same_stop(p[0][0],o) and same_stop(p[-1][0],d) for o,d in routes[lid]):
+                origins[lid].add((p[0][0],p[-1][0],p[0][1]))
+    return names,paths,origins
+NAMES,PATHS,ORIGINS=index()
 def kind(day): return "weekend" if day.weekday()>=5 else "weekday"
 @functools.lru_cache(maxsize=512)
 def detail(lid,bucket):
@@ -55,26 +75,28 @@ def reference(lid,day):
     line,seq,origin=info
     name=line.get("name"); destination=line.get("endSn")
     if not name or not destination or not same_stop(destination,seq[-1]):return None
-    # Match route name and both endpoints, not intermediate station names.
-    matches=set()
+    candidates=set()
     for official in NAMES.get(route_name(name),()):
-        for path in PATHS.get(official,()):
-            if same_stop(path[0][0],origin) and same_stop(path[-1][0],destination):
-                matches.add((official,path[0][1]))
-    # Multiple historical variants with the same origin ID are equivalent here.
-    if len(matches)!=1:return None
-    official,sid=next(iter(matches))
-    # Do not merge short turns to a different destination from the same platform.
-    if any(p[0][1]==sid and not same_stop(p[-1][0],destination) for p in PATHS[official]):return None
-    if any(any(s==sid for _,s in p[1:]) for p in PATHS[official]):return None
+        for o,d,sid in ORIGINS.get(official,()):
+            if same_stop(o,origin) and same_stop(d,destination):
+                candidates.add((official,sid))
+    active=[]
     with sqlite3.connect("file:"+str(ROOT/"city_events.db")+"?mode=ro",uri=True,timeout=3) as db:
-        records=db.execute("""SELECT event_time,direction FROM events
-          WHERE line_id=? AND station=? AND CAST(event_type AS TEXT)='2'
-          AND event_time>=? AND event_time<? ORDER BY event_time""",
-          (official,sid,str(day-dt.timedelta(days=14)),str(day))).fetchall()
-    # Reject uncertain orientation instead of merging opposite movements.
-    dirs={str(d) for _,d in records}
-    if len(dirs)!=1 or not dirs.issubset({"1","2"}):return None
+        for official,sid in sorted(candidates):
+            records=db.execute("""SELECT event_time,direction FROM events
+              WHERE line_id=? AND station=? AND event_type='2'
+              AND event_time>=? AND event_time<? ORDER BY event_time""",
+              (official,sid,str(day-dt.timedelta(days=14)),str(day))).fetchall()
+            if not records:continue
+            # A shared active origin serving different destinations remains ambiguous.
+            if any(other==sid and not same_stop(d,destination)
+                   for _,d,other in ORIGINS[official]):continue
+            if any(any(t==sid and not same_stop(n,origin) for n,t in p[1:]) for p in PATHS[official]):continue
+            dirs={str(d) for _,d in records}
+            if len(dirs)!=1 or not dirs.issubset({"1","2"}):continue
+            active.append((official,sid,records))
+    if len(active)!=1:return None
+    official,sid,records=active[0]
     days=collections.defaultdict(set)
     for t,_ in records:
         try: stamp=dt.datetime.fromisoformat(t)
@@ -93,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
             u=urlsplit(self.path)
             m=re.fullmatch(r"/v1/departure-references/([A-Za-z0-9_.-]{1,128})",u.path)
             if u.path=="/health":
-                status=200;data={"ready":True,"route_names":len(NAMES),"route_paths":sum(map(len,PATHS.values()))}
+                status=200;data={"ready":True,"route_names":len(NAMES),"route_paths":sum(map(len,PATHS.values())),"origin_candidates":sum(map(len,ORIGINS.values()))}
             elif m:
                 day=dt.date.fromisoformat(parse_qs(u.query)["date"][0])
                 value=reference(m[1],day)
