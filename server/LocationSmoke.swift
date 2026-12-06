@@ -83,6 +83,11 @@ struct LocationSmoke {
         precondition(choices.count == 2 && Set(choices.map { $0.sId }) == Set(["a","c"]))
         precondition(StationBoardStore.hasReverseEvidence(choices[0], choices[1]))
         precondition(!StationBoardStore.hasReverseEvidence(choices[0], choices[0]))
+        let sharedID = try decoder.decode(TransitAPI.Detail.self, from: Data("""
+        {"stations":[{"order":35,"sId":"a","sn":"同名站","physicalStId":"other","namesakeStId":"n","wgsLat":30.00015,"wgsLng":120.0001}]}
+        """.utf8))
+        precondition(StationBoardStore.oppositeStation(in: sharedID, anchor: anchor, location: point)?.physicalStId == "other")
+        precondition(StationBoardStore.oppositeStation(in: sharedID, anchor: anchor, location: far) == nil)
         print("PASS: station board includes unfollowed lines and groups only returned directions")
         print("PASS: opposite directions with different stop names/IDs, far location rejection, inaccurate fix rejection, line and stop decoding, fare, bus order (synthetic fixtures)")
     }

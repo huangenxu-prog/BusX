@@ -121,6 +121,72 @@ final class StationBoardStore: ObservableObject {
                 namesakeStId: anchor.namesakeStId, lines: p.lines)
         }
     }
+    // A shared sId does not identify a physical boarding platform.
+    static func oppositeStation(in detail: TransitAPI.Detail, anchor: TransitAPI.NearbyStop,
+                                location: CLLocation) -> TransitAPI.Station? {
+        guard let physical = anchor.physicalStId, let namesake = anchor.namesakeStId,
+              !physical.isEmpty, !namesake.isEmpty else { return nil }
+        let matches = (detail.stations ?? []).filter { station in
+            guard station.sn == anchor.sn, station.namesakeStId == namesake,
+                  let other = station.physicalStId, !other.isEmpty, other != physical,
+                  let lat = station.wgsLat, let lng = station.wgsLng,
+                  lat.isFinite, lng.isFinite, (-90...90).contains(lat), (-180...180).contains(lng)
+            else { return false }
+            return location.distance(from: CLLocation(latitude: lat, longitude: lng)) <= 1500
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private func discoverOpposite(_ anchor: TransitAPI.NearbyStop, detail: TransitAPI.StopDetail,
+                                  api: TransitAPI, location: CLLocation) async throws -> [TransitAPI.NearbyStop] {
+        guard !api.fusionMode, anchor.namesakeStId != nil else { return [] }
+        let lines = detail.stations.filter { $0.sId == anchor.sId }.flatMap { $0.lines ?? [] }
+        var found: [TransitAPI.NearbyStop] = []
+        var seen = Set<String>()
+        for line in lines.prefix(4) {
+            try Task.checkCancellation()
+            do {
+                let forward = try await api.detail(lineID: line.lineId)
+                try Task.checkCancellation()
+                guard let original = forward.line,
+                      let source = forward.stations?.first(where: { $0.order == line.targetOrder && $0.sId == anchor.sId }),
+                      source.physicalStId == anchor.physicalStId else { continue }
+                var reverseID = forward.reverseDirection?.lineId
+                if reverseID == nil || reverseID == original.lineId {
+                    let search = try await api.search(line.name)
+                    reverseID = search.lines.first(where: { item in
+                        item.lineId == original.lineId || (item.directions ?? []).contains { $0.lineId == original.lineId }
+                    })?.directions?.first(where: {
+                        $0.lineId != original.lineId && $0.startSn == original.endSn && $0.endSn == original.startSn
+                    })?.lineId
+                }
+                guard let reverseID, reverseID != original.lineId else { continue }
+                let reverse = try await api.detail(lineID: reverseID)
+                try Task.checkCancellation()
+                guard let r = reverse.line, r.name == original.name,
+                      original.startSn != nil, original.endSn != nil, original.startSn != original.endSn,
+                      r.startSn == original.endSn, r.endSn == original.startSn,
+                      let station = Self.oppositeStation(in: reverse, anchor: anchor, location: location),
+                      let physical = station.physicalStId, let lat = station.wgsLat, let lng = station.wgsLng,
+                      seen.insert(physical).inserted else { continue }
+                // Request the distinct physical platform, not the shared sId.
+                let opposite = try await api.stopDetail(physicalID: physical, namesakeID: nil)
+                try Task.checkCancellation()
+                guard let platform = opposite.stations.first(where: { p in
+                    p.sId == station.sId && p.sn == station.sn &&
+                    (p.lines ?? []).contains { $0.lineId == reverseID && $0.targetOrder == station.order }
+                }) else { continue }
+                let candidate = TransitAPI.NearbyStop(sId: station.sId, sn: station.sn,
+                    distance: location.distance(from: CLLocation(latitude: lat, longitude: lng)),
+                    isSubway: false, physicalStId: physical, namesakeStId: station.namesakeStId,
+                    lines: platform.lines)
+                found.append(candidate)
+                if found.count == 1 { break }
+            } catch is CancellationError { throw CancellationError() }
+            catch { continue }
+        }
+        return found
+    }
     static func hasReverseEvidence(_ a: TransitAPI.NearbyStop, _ b: TransitAPI.NearbyStop) -> Bool {
         let left = a.lines ?? [], right = b.lines ?? []
         guard Set(left.map(\.lineId)).isDisjoint(with: Set(right.map(\.lineId))) else { return false }
@@ -268,14 +334,20 @@ final class StationBoardStore: ObservableObject {
                   let physical = anchor.physicalStId else {
                 stationTitle = "附近无公交站"; status = "未找到可查询站台"; selectedID = nil; return
             }
-            let detail = try await api.stopDetail(physicalID: physical, namesakeID: anchor.namesakeStId)
+            let detail = try await api.stopDetail(physicalID: physical, namesakeID: api.fusionMode ? anchor.namesakeStId : nil)
             try Task.checkCancellation()
             guard token == id else { return }
-            let platforms = Self.expandedPlatforms(detail, anchor: anchor, location: location)
-            platformChoices = platforms
+            var platforms = Self.expandedPlatforms(detail, anchor: anchor, location: location)
             let selected = platforms.first(where: { $0.id == manualID }) ??
                 (manualID == nil ? platforms.min(by: { ($0.distance ?? .greatestFiniteMagnitude) < ($1.distance ?? .greatestFiniteMagnitude) }) : nil) ??
                 platforms.first(where: { $0.sId == anchor.sId }) ?? anchor
+            if platforms.count == 1 {
+                let discovered = try await discoverOpposite(selected, detail: detail, api: api, location: location)
+                try Task.checkCancellation()
+                guard token == id else { return }
+                platforms.append(contentsOf: discovered.filter { item in !platforms.contains { $0.id == item.id } })
+            }
+            platformChoices = platforms
             let others = platforms.filter { $0.id != selected.id }
             oppositeIDs = []
             // A two-platform same-name group with disjoint lines and opposite shared
