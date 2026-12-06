@@ -8,7 +8,7 @@ from pathlib import Path
 from ingest import open_stage,import_snapshot
 from analyze import analyze,atomic_json
 from recover_paths import recover
-from business_snapshot import build,materialize
+from business_snapshot import build,materialize,update
 from business_query import metadata,search,detail,observations
 
 class BusinessTests(unittest.TestCase):
@@ -78,5 +78,12 @@ class BusinessTests(unittest.TestCase):
         with self.assertRaises(ValueError):materialize(run,dest)
         with self.assertRaises(ValueError):materialize(run,run/"stage.db")
         with sqlite3.connect(dest) as c:self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0],"ok")
+        root=self.root/"catalogue"
+        first=update(run,root)
+        self.assertTrue((root/first["database"]).is_file())
+        self.rec.pop("ambiguous_claim_keys")
+        atomic_json(run/"recovery.json",self.rec)
+        with self.assertRaises(ValueError):update(run,root)
+        self.assertEqual(json.loads((root/"latest.json").read_text()),first)
 
 if __name__=="__main__":unittest.main()
