@@ -15,8 +15,16 @@ def metadata(c):
 def search(c,label):
     metadata(c)
     if not label.strip():raise ValueError("route label required")
-    return [dict(zip(("id","official_id","label","origin","destination","event_direction","method"),r))
-        for r in c.execute("SELECT id,official_id,label,origin,destination,event_direction,method FROM directions WHERE label=? ORDER BY origin,destination,event_direction",(label.strip(),))]
+    rows=c.execute("""SELECT d.id,d.official_id,d.label,d.origin,d.destination,d.event_direction,d.method
+        FROM directions d JOIN route_labels l ON l.direction_id=d.id
+        WHERE l.label=? ORDER BY d.origin,d.destination,d.event_direction,d.id""",(label.strip(),))
+    result=[]
+    for r in rows:
+        item=dict(zip(("id","official_id","label","origin","destination","event_direction","method"),r))
+        item["labels"]=[x[0] for x in c.execute("SELECT label FROM route_labels WHERE direction_id=? ORDER BY label",(r[0],))]
+        item["status"]="candidate_only"
+        result.append(item)
+    return result
 
 def detail(c,did):
     metadata(c)
@@ -25,6 +33,9 @@ def detail(c,did):
     result=dict(zip(("id","official_id","label","origin","destination","event_direction","method"),row))
     result["stops"]=[dict(zip(("position","event_station_id","physical_source_id","label"),s))
         for s in c.execute("SELECT position,event_station_id,physical_source_id,label FROM stops WHERE direction_id=? ORDER BY position",(did,))]
+    result["labels"]=[x[0] for x in c.execute("SELECT label FROM route_labels WHERE direction_id=? ORDER BY label",(did,))]
+    for stop in result["stops"]:
+        stop["labels"]=[x[0] for x in c.execute("SELECT label FROM stop_labels WHERE direction_id=? AND position=? ORDER BY label",(did,stop["position"]))]
     result["status"]="candidate_only"
     return result
 
