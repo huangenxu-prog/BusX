@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only observed departures. Exact full-route match; never infer missing times."""
+"""Read-only observed departures. Route-name and endpoint match; never infer missing times."""
 import collections, datetime as dt, functools, json, os, re, sqlite3, time, unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -9,6 +9,11 @@ from urllib.request import urlopen
 ROOT = Path(os.environ.get("BUSX_DATA", "/opt/busx-data"))
 def norm(s):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", str(s or "")))
+def same_stop(a,b):
+    # Slash-separated official aliases, never arbitrary substring matching.
+    def aliases(v):
+        return {x for x in norm(v).split("/") if x}
+    return bool(aliases(a)&aliases(b))
 def route_name(s):
     return norm(s).removesuffix("路")
 def rows(name):
@@ -49,18 +54,18 @@ def reference(lid,day):
     if not info:return None
     line,seq,origin=info
     name=line.get("name"); destination=line.get("endSn")
-    if not name or not destination or norm(destination)!=seq[-1]:return None
+    if not name or not destination or not same_stop(destination,seq[-1]):return None
+    # Match route name and both endpoints, not intermediate station names.
     matches=set()
     for official in NAMES.get(route_name(name),()):
         for path in PATHS.get(official,()):
-            if tuple(n for n,_ in path)==seq:
-                matches.add((official,path))
+            if same_stop(path[0][0],origin) and same_stop(path[-1][0],destination):
+                matches.add((official,path[0][1]))
+    # Multiple historical variants with the same origin ID are equivalent here.
     if len(matches)!=1:return None
-    official,path=next(iter(matches))
-    sid=path[0][1]
-    # A shared starting platform cannot distinguish different route variants.
-    if any(p[0][1]==sid and p!=path for p in PATHS[official]):return None
-    # A single station ID used elsewhere in any variant is ambiguous.
+    official,sid=next(iter(matches))
+    # Do not merge short turns to a different destination from the same platform.
+    if any(p[0][1]==sid and not same_stop(p[-1][0],destination) for p in PATHS[official]):return None
     if any(any(s==sid for _,s in p[1:]) for p in PATHS[official]):return None
     with sqlite3.connect("file:"+str(ROOT/"city_events.db")+"?mode=ro",uri=True,timeout=3) as db:
         records=db.execute("""SELECT event_time,direction FROM events
@@ -87,7 +92,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             u=urlsplit(self.path)
             m=re.fullmatch(r"/v1/departure-references/([A-Za-z0-9_.-]{1,128})",u.path)
-            if m:
+            if u.path=="/health":
+                status=200;data={"ready":True,"route_names":len(NAMES),"route_paths":sum(map(len,PATHS.values()))}
+            elif m:
                 day=dt.date.fromisoformat(parse_qs(u.query)["date"][0])
                 value=reference(m[1],day)
                 if value:status=200;data=value
