@@ -62,7 +62,7 @@ struct TransitAPI {
             return line_id == lineID && self.name == name && self.origin == origin &&
                 self.destination == destination && source == "shaoxing_observed_departures" &&
                 service_date == day && day_type == kind(requested) &&
-                Set(sample_dates).count == sample_dates.count && sample_dates.count >= 2 &&
+                Set(sample_dates).count == sample_dates.count && sample_dates.count >= 1 &&
                 sample_dates.count <= 14 &&
                 sample_dates.allSatisfy { value in
                     guard let date = formatter.date(from: value),

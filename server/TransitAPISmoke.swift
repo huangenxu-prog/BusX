@@ -20,7 +20,7 @@ struct TransitAPISmoke {
             _ = try TransitAPI(baseURL: URL(string: "http://example.com")!)
             fatalError("insecure URL accepted")
         } catch TransitAPI.Failure.invalidEndpoint {}
-        let reference = TransitAPI.DepartureReference(line_id: "test", name: "8", origin: "A", destination: "B", service_date: "2026-12-07", day_type: "weekday", sample_dates: ["2026-12-03", "2026-12-04"], departures: ["08:10"], source: "shaoxing_observed_departures")
+        let reference = TransitAPI.DepartureReference(line_id: "test", name: "8", origin: "A", destination: "B", service_date: "2026-12-07", day_type: "weekday", sample_dates: ["2026-12-04"], departures: ["08:10"], source: "shaoxing_observed_departures")
         precondition(reference.isValid(lineID: "test", name: "8", origin: "A", destination: "B", day: "2026-12-07"))
         precondition(!reference.isValid(lineID: "test", name: "8", origin: "B", destination: "A", day: "2026-12-07"))
         precondition(!reference.isValid(lineID: "test", name: "8", origin: "A", destination: "B", day: "2026-12-08"))

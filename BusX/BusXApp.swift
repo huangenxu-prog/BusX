@@ -1103,8 +1103,6 @@ private struct DetailPage: View {
             schedule = nil
             guard scenePhase == .active, let d = direction, let route,
                   let origin = d.stations.first?.sn, let api = try? live.api() else { return }
-            // Fetch only when the separate feed has been explicitly enabled by the operator.
-            guard Bundle.main.object(forInfoDictionaryKey: "BusXDepartureReferenceEnabled") as? Bool == true else { return }
             do {
                 let result = try await api.departureReference(lineID: d.id, name: route.originalName ?? route.name,
                                                              origin: origin, destination: d.destination)
