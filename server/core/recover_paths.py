@@ -15,6 +15,7 @@ from pathlib import Path
 
 from analyze import atomic_json
 from journeys import observed_candidates
+from event_conflicts import filter_for_analysis
 from paths import paths
 from reconcile import norm
 
@@ -106,6 +107,7 @@ def claim_key(lid, journey):
 
 
 def recover(stage, events, baseline):
+    filter_for_analysis(events)
     if baseline.get("status") != "candidate_only":
         raise ValueError("expected baseline candidate report")
     for kind, key in (("lines", "line_snapshot"), ("relations", "relation_snapshot")):
