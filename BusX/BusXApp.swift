@@ -1119,8 +1119,8 @@ private struct DetailPage: View {
             guard scenePhase == .active, let d = direction, let route,
                   let origin = d.stations.first, let api = try? live.api() else { return }
             do {
-                let result = try await api.departureReference(lineID: d.id, name: route.originalName ?? route.name,
-                                                             origin: origin, destination: d.destination)
+                let result = try await api.originReference(lineID: d.id, name: route.originalName ?? route.name,
+                                                           origin: origin, destination: d.destination)
                 try Task.checkCancellation()
                 schedule = result
             } catch { if !Task.isCancelled { schedule = nil; NSLog("BusX departure reference [%@]: %@", d.id, String(describing: error)) } }
