@@ -1,0 +1,61 @@
+import datetime as dt
+import json
+import threading
+import unittest
+from http.server import ThreadingHTTPServer
+from urllib.request import urlopen,Request
+from urllib.error import HTTPError
+from app_http import handler,targets,combined
+from app_reference import ZONE
+
+KEY=("2026seg",2,"2026stop")
+H={"segment_id":KEY[0],"position":2,"station_id":KEY[2],"samples":[{"reference_at":"2026-12-07T12:00:00"}],"publication":"disabled","is_realtime":False}
+def live(status,arrivals=None):return {**{k:H[k] for k in ("segment_id","position","station_id")},"status":status,"arrivals":arrivals}
+class Fake:
+    fail=False
+    def snapshot(self):return None,"run",{},{"unique_candidate":1},2
+    def references(self,keys,now):
+        if self.fail:raise OSError("missing snapshot")
+        return "run",[dict(H,segment_id=s,position=p,station_id=st) for s,p,st in keys]
+class AppHttpTests(unittest.TestCase):
+    def setUp(self):
+        self.cat=Fake();self.live=[live("not_verified")]
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),handler(self.cat,lambda keys:self.live,lambda:dt.datetime(2026,12,7,9,tzinfo=ZONE)))
+        threading.Thread(target=self.server.serve_forever,daemon=True).start()
+        self.addCleanup(self.server.server_close);self.addCleanup(self.server.shutdown)
+        self.url="http://127.0.0.1:"+str(self.server.server_port)
+        self.target="?target=2026seg,2,2026stop"
+    def get(self,path,method="GET"):
+        try:
+            with urlopen(Request(self.url+path,method=method),timeout=5) as r:return r.status,json.load(r)
+        except HTTPError as e:
+            with e:return e.code,json.load(e)
+    def test_reference_batch(self):
+        code,r=self.get("/v1/app/references/batch"+self.target)
+        self.assertEqual(code,200);self.assertEqual(r["items"],[H])
+        self.assertEqual(r["publication"],"disabled")
+        self.assertEqual(self.get("/v1/app/status")[1]["matched_stop_occurrences"],2)
+    def test_invalid_targets(self):
+        for v in ("2026seg,0,2026stop","2026seg,999,2026stop","2026seg,2","bad,2,2026stop"):
+            self.assertEqual(self.get("/v1/app/references/batch?target="+v)[0],400)
+        with self.assertRaises(ValueError):targets({"target":["2026seg,2,2026stop"]*11})
+        self.assertEqual(self.get("/v1/app/status","POST")[0],405)
+    def test_combined_priority(self):
+        path="/v1/app/arrivals/batch"+self.target
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual(r["reference_mode"],"historical_candidate")
+        self.assertIsNone(r["arrivals"])
+        self.live=[live("predicted",[{"arrival_epoch":123}])]
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual(r["reference_mode"],"realtime")
+        self.assertIsNone(r["historical_reference"])
+        self.cat.fail=True
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual(r["reference_mode"],"realtime")
+    def test_target_changed_and_mismatch(self):
+        self.assertIsNone(combined([KEY],[H],[live("target_changed")])[0]["historical_reference"])
+        with self.assertRaises(ValueError):combined([KEY],[H],[dict(live("not_verified"),station_id="other")])
+    def test_reference_failure(self):
+        self.cat.fail=True
+        self.assertEqual(self.get("/v1/app/references/batch"+self.target)[0],503)
+if __name__=="__main__":unittest.main()
