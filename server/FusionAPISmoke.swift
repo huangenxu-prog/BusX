@@ -188,6 +188,10 @@ struct FusionAPISmoke {
         precondition(TransitAPI.referenceMinutes([first, second], at: first.addingTimeInterval(1)) == [10])
         precondition(TransitAPI.referenceMinutes([first], at: first) == [0])
         precondition(TransitAPI.referenceMinutes([], at: current).isEmpty)
+        precondition(TransitAPI.realtimeArrivalLabel(minutes: 0) == "马上进站")
+        precondition(TransitAPI.realtimeArrivalLabel(minutes: 10) == "马上进站")
+        precondition(TransitAPI.realtimeArrivalLabel(minutes: 11) == "预计到站")
+        print("REALTIME_TEN_MINUTE_THRESHOLD_OK")
         print("HISTORICAL_COUNTDOWN_OK")
         print("FUSION_SWIFT_SMOKE_OK")
     }

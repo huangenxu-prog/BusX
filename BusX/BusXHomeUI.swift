@@ -197,7 +197,7 @@ struct RouteCardView: View {
     }
     private var status: String {
         if !route.referenceMinutes.isEmpty { return "估计到站" }
-        if let m = route.arrival { return m <= 3 ? "马上进站" : "预计到站" }
+        if let m = route.arrival { return TransitAPI.realtimeArrivalLabel(minutes: m) }
         if route.arrivalStatus == "暂无到站预测" { return "勿晓得" }
         if route.arrivalStatus == "更新失败" { return "哎呀，出问题哉" }
         return route.arrivalStatus
