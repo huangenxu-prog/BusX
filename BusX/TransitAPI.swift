@@ -420,11 +420,7 @@ extension TransitAPI {
         let arrival_epoch: Double
         let travel_seconds: Double
     }
-    private struct HistoricalSample: Decodable {
-        let observed_at: String
-        let reference_at: String
-        let event_type: String
-    }
+    // Server selects and prepares historical references.
     private struct HistoricalReference: Decodable {
         let segment_id: String
         let position: Int
@@ -434,44 +430,15 @@ extension TransitAPI {
         let status: String
         let is_realtime: Bool
         let publication: String
-        let samples: [HistoricalSample]
+        let reference_epochs: [Double]
+        let departure_clocks: [String]
 
-        func validated(id: String, stop: Station, now: Date, fullDay: Bool = false) -> [Date]? {
+        func times(id: String, stop: Station) -> [Date]? {
             guard segment_id == id, station_id == stop.sId, position == stop.order,
                   status == "candidate_only", !is_realtime, publication == "disabled",
-                  !samples.isEmpty, samples.count <= 1500,
-                  let zone = TimeZone(identifier: "Asia/Shanghai") else { return nil }
-            var calendar = Calendar(identifier: .gregorian)
-            calendar.timeZone = zone
-            let day = DateFormatter()
-            day.calendar = calendar
-            day.locale = Locale(identifier: "en_US_POSIX")
-            day.timeZone = zone
-            day.dateFormat = "yyyy-MM-dd"
-            guard let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
-                  date == day.string(from: now), source_date == day.string(from: yesterday)
+                  !reference_epochs.isEmpty, reference_epochs.allSatisfy({ $0.isFinite })
             else { return nil }
-            let stamp = DateFormatter()
-            stamp.calendar = calendar
-            stamp.locale = Locale(identifier: "en_US_POSIX")
-            stamp.timeZone = zone
-            stamp.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-            stamp.isLenient = false
-            var result: [Date] = []
-            for sample in samples {
-                guard sample.event_type == (stop.order == 1 ? "2" : "1"),
-                      let observed = stamp.date(from: sample.observed_at),
-                      let reference = stamp.date(from: sample.reference_at),
-                      stamp.string(from: observed) == sample.observed_at,
-                      stamp.string(from: reference) == sample.reference_at,
-                      day.string(from: observed) == source_date,
-                      day.string(from: reference) == date,
-                      calendar.date(byAdding: .day, value: 1, to: observed) == reference
-                else { return nil }
-                if fullDay || reference >= now { result.append(reference) }
-            }
-            let unique = Array(Set(result)).sorted()
-            return unique.isEmpty ? nil : unique
+            return reference_epochs.map { Date(timeIntervalSince1970: $0) }
         }
     }
     private struct FusionArrival: Decodable {
@@ -651,16 +618,11 @@ extension TransitAPI {
         guard response.items.count == 1, let row = response.items.first,
               row.segment_id == lineID, row.position == 1, row.station_id == origin.sId
         else { throw Failure.mismatchedLine }
-        guard let dates = row.validated(id: lineID, stop: origin, now: now, fullDay: true)
-        else { return nil }
-        let clock = DateFormatter()
-        clock.locale = Locale(identifier: "en_US_POSIX")
-        clock.calendar = Calendar(identifier: .gregorian)
-        clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
-        clock.dateFormat = "HH:mm"
+        guard row.status == "candidate_only", !row.is_realtime, row.publication == "disabled",
+              !row.departure_clocks.isEmpty else { return nil }
         return DepartureReference(line_id: lineID, name: name, origin: origin.sn,
             destination: destination, service_date: row.date, day_type: "yesterday",
-            sample_dates: [row.source_date], departures: Array(Set(dates.map { clock.string(from: $0) })).sorted(),
+            sample_dates: [row.source_date], departures: row.departure_clocks,
             source: "shaoxing_yesterday_observations")
     }
 
@@ -679,12 +641,7 @@ extension TransitAPI {
             value: "\($0.lineID),\($0.stop.order),\($0.stop.sId)") }
         let r: FusionItems<FusionArrival>
         if includeReference {
-            do {
-                r = try await get("v1/app/arrivals/batch", [:], repeated: targets)
-            } catch {
-                try Task.checkCancellation()
-                r = try await get("v1/arrivals/batch", [:], repeated: targets)
-            }
+            r = try await get("v1/app/arrivals/batch", [:], repeated: targets)
         } else {
             r = try await get("v1/arrivals/batch", [:], repeated: targets)
         }
@@ -693,17 +650,33 @@ extension TransitAPI {
         for (item, pair) in zip(r.items, pairs) {
             guard item.segment_id == pair.lineID, item.position == pair.stop.order,
                   item.station_id == pair.stop.sId else { throw Failure.mismatchedLine }
-            let buses = try? converted(item, id: pair.lineID, stop: pair.stop)
-            let reference: [Date]?
-            if includeReference, item.reference_mode == "historical_candidate",
-               ["not_verified", "unavailable", "empty", "no_prediction"].contains(item.status),
-               item.arrivals?.isEmpty != false {
-                reference = item.historical_reference?.validated(id: pair.lineID, stop: pair.stop, now: Date())
-            } else { reference = nil }
-            let knownUnavailable = includeReference && ["not_verified", "unavailable", "refresh_pending"].contains(item.status)
-            if buses != nil || reference != nil || knownUnavailable {
-                lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: buses ?? [],
-                                          historicalReference: reference, arrivalStatus: item.status))
+            if includeReference {
+                // Render the server-selected mode; no secondary endpoint or
+                // raw-event selection. Preserve exact target validation.
+                switch item.reference_mode {
+                case "realtime":
+                    guard item.status == "predicted", let predictions = item.arrivals else { continue }
+                    let buses = predictions.compactMap { prediction -> Vehicle? in
+                        guard prediction.arrival_epoch.isFinite, (0...253402300799).contains(prediction.arrival_epoch) else { return nil }
+                        return Vehicle(busId: prediction.bus_id, order: nil,
+                            eta: ETA(travelTime: nil, arrivalTime: Int64((prediction.arrival_epoch * 1000).rounded()),
+                                     displayTime: nil), distanceToWaitStn: nil)
+                    }
+                    lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: buses,
+                                              arrivalStatus: item.status))
+                case "historical_candidate":
+                    guard let reference = item.historical_reference?.times(id: pair.lineID, stop: pair.stop) else { continue }
+                    lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: [],
+                                              historicalReference: reference, arrivalStatus: item.status))
+                case "pending":
+                    lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: [], arrivalStatus: "refresh_pending"))
+                case "unavailable":
+                    guard ["not_verified","unavailable","no_prediction","empty"].contains(item.status) else { continue }
+                    lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: [], arrivalStatus: item.status))
+                default: continue
+                }
+            } else if let buses = try? converted(item, id: pair.lineID, stop: pair.stop) {
+                lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: buses, arrivalStatus: item.status))
             }
         }
         return RefreshResponse(lines: lines)

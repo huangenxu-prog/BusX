@@ -60,11 +60,16 @@ final class FusionFixtureProtocol: URLProtocol, @unchecked Sendable {
             let observed = reference.addingTimeInterval(-86400)
             let items: [[String: Any]] = requested.map { target in
                 let id = String(target.split(separator: ",")[0])
+                let clock = DateFormatter()
+                clock.timeZone = day.timeZone
+                clock.locale = day.locale
+                clock.dateFormat = "HH:mm"
                 let hist: [String: Any] = [
                     "segment_id": id, "position": 1,
                     "station_id": id == "202612" ? "2026102" : "2026101",
                     "date": day.string(from: reference), "source_date": day.string(from: observed),
                     "status": "candidate_only", "is_realtime": false, "publication": "disabled",
+                    "reference_epochs": [reference.timeIntervalSince1970], "departure_clocks": [clock.string(from: reference)],
                     "samples": [["reference_at": stamp.string(from: reference), "observed_at": stamp.string(from: observed), "event_type": "2"]]
                 ]
                 var item: [String: Any] = ["segment_id": id, "position": 1, "station_id": "2026101",
@@ -72,10 +77,14 @@ final class FusionFixtureProtocol: URLProtocol, @unchecked Sendable {
                     "arrivals": NSNull(), "reference_mode": "historical_candidate", "historical_reference": hist]
                 if id == "202610" {
                     item["status"] = "predicted"; item["received_at"] = now
+                    item["reference_mode"] = "realtime"; item["historical_reference"] = NSNull()
                     item["arrivals"] = [["bus_id": "bus", "arrival_epoch": now+90, "travel_seconds": 90]]
                 }
+                if id == "202613" || id == "202614" { item["reference_mode"] = "unavailable"; item["historical_reference"] = NSNull() }
+                if id == "202615" { item["reference_mode"] = "pending"; item["status"] = "refresh_pending"; item["historical_reference"] = NSNull() }
                 return item
             }
+            if requested.contains("202616,1,2026101") { status = 503; data = "{}"; break }
             let output: [[String: Any]]
             if value("scope") == "origin_day" {
                 output = items.map { $0["historical_reference"] as! [String: Any] }
@@ -146,6 +155,13 @@ struct FusionAPISmoke {
         }
         precondition(combined.lines.first(where: { $0.line.lineId == "202612" })?.historicalReference == nil)
         precondition(!combined.lines.contains { $0.line.lineId == "202613" })
+        let empty = try await api.refresh(pairs:[("202614",stop),("202615",stop)], includeReference:true)
+        precondition(empty.lines.count == 2 && empty.lines.allSatisfy { $0.buses?.isEmpty == true })
+        precondition(empty.lines.last?.arrivalStatus == "refresh_pending")
+        do {
+            _ = try await api.refresh(pairs:[("202616",stop)], includeReference:true)
+            fatalError("HTTP failure must not silently fall back")
+        } catch TransitAPI.Failure.http(503) {}
         let boarding = try await api.boardingReference(lineID:"202611",stop:stop)
         precondition(!boarding.realData && boarding.buses.isEmpty && boarding.targetStationID == stop.sId)
         let origin = try await api.originReference(lineID:"202611",name:"8路",origin:stop,destination:"乙")

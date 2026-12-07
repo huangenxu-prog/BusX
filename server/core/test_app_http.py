@@ -46,7 +46,8 @@ class AppHttpTests(unittest.TestCase):
         r=self.get(path)[1]["items"][0]
         self.assertEqual(r["reference_mode"],"historical_candidate")
         self.assertIsNone(r["arrivals"])
-        self.live=[live("predicted",[{"arrival_epoch":123}])]
+        now=dt.datetime(2026,12,7,9,tzinfo=ZONE).timestamp()
+        self.live=[dict(live("predicted",[{"bus_id":"b","arrival_epoch":now+60,"travel_seconds":60}]),received_at=now)]
         r=self.get(path)[1]["items"][0]
         self.assertEqual(r["reference_mode"],"realtime")
         self.assertIsNone(r["historical_reference"])
@@ -64,6 +65,16 @@ class AppHttpTests(unittest.TestCase):
         self.assertEqual(r["items"][0]["position"],1)
         self.assertEqual(self.get("/v1/app/arrivals/batch?scope=origin_day&target=2026seg,2,2026stop")[0],400)
         self.assertEqual(self.get("/v1/app/arrivals/batch?scope=unknown&target=2026seg,1,2026stop")[0],400)
+    def test_invalid_live_falls_back_on_server(self):
+        t=dt.datetime(2026,12,7,9,tzinfo=ZONE).timestamp()
+        path="/v1/app/arrivals/batch"+self.target
+        self.live=[dict(live("predicted",[{"bus_id":"b","arrival_epoch":t+60,"travel_seconds":60}]),received_at=t-61)]
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual((r["status"],r["reference_mode"]),("unavailable","historical_candidate"))
+        self.live=[dict(live("predicted",[{"bus_id":"b","arrival_epoch":t-1,"travel_seconds":0}]),received_at=t)]
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual((r["status"],r["reference_mode"]),("no_prediction","historical_candidate"))
+        self.assertEqual(r["arrivals"],[])
     def test_reference_failure(self):
         self.cat.fail=True
         self.assertEqual(self.get("/v1/app/references/batch"+self.target)[0],503)

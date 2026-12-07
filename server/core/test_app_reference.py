@@ -16,6 +16,8 @@ class AppReferenceTests(unittest.TestCase):
         out=target_reference(None,self.index,"s",2,"p",self.now)
         ref.assert_called_once_with(None,"d",2,"2026-12-07")
         self.assertEqual(out["samples"],[{"reference_at":"2026-12-07T09:30:00"}])
+        self.assertEqual(out["reference_epochs"],[dt.datetime(2026,12,7,9,30,tzinfo=self.now.tzinfo).timestamp()])
+        self.assertEqual(out["departure_clocks"],[])
         self.assertEqual(out["source_date"],"2026-12-06")
         self.assertFalse(out["is_realtime"])
     @patch("app_reference.reference")
@@ -27,7 +29,9 @@ class AppReferenceTests(unittest.TestCase):
         samples=[{"reference_at":"2026-12-07T06:00:00"},{"reference_at":"2026-12-07T10:00:00"}]
         ref.return_value={"samples":samples}
         idx={"s":("d",{1:"origin"})}
-        self.assertEqual(target_reference(None,idx,"s",1,"origin",self.now,full_day=True)["samples"],samples)
+        full=target_reference(None,idx,"s",1,"origin",self.now,full_day=True)
+        self.assertEqual(full["samples"],samples)
+        self.assertEqual(full["departure_clocks"],["06:00","10:00"])
         self.assertEqual(target_reference(None,idx,"s",1,"origin",self.now)["samples"],samples[1:])
         with self.assertRaises(ValueError):target_reference(None,self.index,"s",2,"p",self.now,full_day=True)
     def test_live_priority(self):

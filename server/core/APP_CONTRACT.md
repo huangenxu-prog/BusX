@@ -1,0 +1,10 @@
+# BusX App data contract
+The client renders the public API. Collection and snapshot implementation are not client dependencies.
+- Static search, nearby stations and route identities: existing /v1/lines, /v1/stations, /v1/stops/nearby, /v1/segments/{id}, /v1/stations/{id}/routes.
+- Stop arrivals: GET /v1/app/arrivals/batch?target=segment_id,position,station_id (repeat up to ten targets). Ordered row per target. Identity mismatch is an error, not no data.
+- reference_mode is server selected: realtime (valid arrivals), historical_candidate (historical_reference.reference_epochs, absolute seconds, not vehicles), pending (refresh_pending), unavailable (not_verified, unavailable, empty, no_prediction). target_changed and unknown statuses are errors. Transport failure remains an error; do not switch endpoints.
+- Origin day: same path with scope=origin_day, position=1 only. status, date, source_date, departure_clocks (sorted HH:mm, China time), reference_epochs and legacy samples. Empty means no reference, not a planned timetable.
+- Vehicle positions: existing /v1/segments/{id}/live; no historical substitute.
+- Keep existing UI labels and layout. Local clock formatting, countdown and expiry are presentation functions. No raw event selection or date reconstruction in the app.
+- Legacy response fields remain for Build 30. Deploy API before new client installation.
+- Offline fixtures exercise live, historical, unavailable, pending, invalid target and HTTP failure independently of collection.

@@ -5,6 +5,7 @@ import argparse
 import datetime as dt
 import http.client
 import json
+import math
 import re
 import sqlite3
 import threading
@@ -79,6 +80,22 @@ def fetch_live(port,keys):
         return rows
     finally:conn.close()
 
+def normalize_live(row,now):
+    """Validate upstream predictions before selecting the display state."""
+    if row.get("status")!="predicted":return row
+    def number(x):return type(x) in (float,int) and math.isfinite(x)
+    t=now.timestamp();received=row.get("received_at")
+    if not number(received) or not -5<=t-received<=60:
+        return dict(row,status="unavailable",arrivals=[])
+    predictions=row.get("arrivals")
+    if not isinstance(predictions,list):predictions=[]
+    valid=[x for x in predictions if isinstance(x,dict)
+           and isinstance(x.get("bus_id"),str) and x["bus_id"].strip()
+           and number(x.get("arrival_epoch")) and t<=x["arrival_epoch"]<=t+86400
+           and number(x.get("travel_seconds")) and 0<=x["travel_seconds"]<=86400]
+    valid.sort(key=lambda x:x["arrival_epoch"])
+    return dict(row,status="predicted" if valid else "no_prediction",arrivals=valid)
+
 def combined(keys,historical,live):
     if len(keys)!=len(historical) or len(keys)!=len(live):raise ValueError("batch cardinality")
     out=[]
@@ -101,7 +118,7 @@ def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
         def do_GET(self):
             try:
                 u=urlsplit(self.path)
-                q=parse_qs(u.query,keep_blank_values=True,strict_parsing=True,max_num_fields=10)
+                q=parse_qs(u.query,keep_blank_values=True,strict_parsing=True,max_num_fields=11)
                 if u.path=="/v1/app/status" and not q:
                     _,run,_,counts,stops=catalogue.snapshot()
                     self.reply(200,{"status":"candidate_only","run_id":run,"counts":counts,"matched_stop_occurrences":stops,"publication":"disabled"})
@@ -121,9 +138,11 @@ def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
                 if u.path.endswith("/arrivals/batch"):
                     if live is None:self.reply(503,{"status":"live_adapter_disabled"});return
                     # Never synthesize a live failure into an eligible historical result.
-                    rows=live(keys)
+                    upstream=live(keys)
+                    now=clock()
+                    rows=[normalize_live(r,now) for r in upstream]
                     try:
-                        run,historical=catalogue.references(keys,clock())
+                        run,historical=catalogue.references(keys,now)
                         items=combined(keys,historical,rows)
                     except (OSError,ValueError,KeyError,sqlite3.Error,RuntimeError):
                         run=None

@@ -29,13 +29,19 @@ def target_reference(candidate,index,sid,position,station,now,full_day=False):
     out={"segment_id":sid,"position":position,"station_id":station,
          "date":now.date().isoformat(),"source_date":(now.date()-dt.timedelta(days=1)).isoformat(),
          "status":"no_reference","is_realtime":False,"publication":"disabled",
-         "coverage":"unverified","event_semantics":"unverified","samples":[]}
+         "coverage":"unverified","event_semantics":"unverified","samples":[],
+         "reference_epochs":[],"departure_clocks":[]}
     entry=index.get(sid)
     if not entry or not station or entry[1].get(position)!=station:
         return dict(out,reason="target_not_matched")
     result=reference(candidate,entry[0],position,out["date"])
     out["samples"]=[s for s in result["samples"]
                     if full_day or dt.datetime.fromisoformat(s["reference_at"]).replace(tzinfo=ZONE)>=now]
+    # Server prepares presentation values; preserve legacy samples.
+    stamps=[dt.datetime.fromisoformat(s["reference_at"]).replace(tzinfo=ZONE)
+            for s in out["samples"]]
+    out["reference_epochs"]=sorted({t.timestamp() for t in stamps})
+    if full_day:out["departure_clocks"]=sorted({t.strftime("%H:%M") for t in stamps})
     if out["samples"]:out["status"]="candidate_only"
     else:out["reason"]=result.get("reason","no_remaining_yesterday_times")
     return out
