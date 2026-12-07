@@ -83,6 +83,54 @@ def apply_repairs(dst,source,mapping):
 def match_map(mapping):
     return {r["direction_id"]:r["matches"] for r in mapping["directions"] if r["status"]=="unique_candidate"}
 
+def safe_replay(dst,source,candidate,before,review):
+    """Try all repairs, bisect conflicting mutations; preserve every accepted mapping.
+
+    A skipped conflict is not an approval. The caller must keep a surrounding
+    transaction and validate integrity before committing the preview.
+    """
+    expected=match_map(candidate)
+    accepted=[];skipped=Counter();conflicts=[]
+    def attempt(rows,prior):
+        if not rows:return prior
+        dst.execute("SAVEPOINT repair_batch")
+        try:
+            changes,counts=apply_repairs(dst,source,{"directions":rows})
+            if not changes:
+                dst.execute("RELEASE repair_batch")
+                skipped.update(counts)
+                return prior
+            after=review()
+            old=match_map(prior);new=match_map(after)
+            lost=sorted(k for k,v in old.items() if new.get(k)!=v)
+            failed=sorted(r["direction_id"] for r in changes
+                          if new.get(r["direction_id"])!=expected[r["direction_id"]])
+            if not lost and not failed:
+                dst.execute("RELEASE repair_batch")
+                accepted.extend(changes);skipped.update(counts)
+                return after
+            dst.execute("ROLLBACK TO repair_batch")
+            dst.execute("RELEASE repair_batch")
+        except BaseException:
+            dst.execute("ROLLBACK TO repair_batch")
+            dst.execute("RELEASE repair_batch")
+            raise
+        # Retry only rows that actually mutated the trial copy. Rows skipped by
+        # the first trial remain conservative skips rather than being promoted.
+        skipped.update(counts)
+        changed={r["direction_id"] for r in changes}
+        retry=[r for r in rows if r["direction_id"] in changed]
+        if len(retry)==1:
+            skipped["mapping_conflict"]+=1
+            conflicts.append({"direction_id":retry[0]["direction_id"],
+                              "segment_id":retry[0]["matches"][0]["segment_id"],
+                              "affected_existing":lost,"failed_repairs":failed})
+            return prior
+        mid=len(retry)//2
+        return attempt(retry[mid:],attempt(retry[:mid],prior))
+    after=attempt([r for r in candidate["directions"] if r["status"]=="unique_candidate"],before)
+    return accepted,dict(skipped),conflicts,after
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     for k in ("live","source","business","analysis","output"):p.add_argument("--"+k,type=Path,required=True)
@@ -100,12 +148,13 @@ def main():
         for db in (src,c,s):db.execute("BEGIN")
         before=bridge(c,dst,s);candidate=bridge(c,src,s)
         with dst:
-            changes,skipped=apply_repairs(dst,src,candidate)
-            after=bridge(c,dst,s);old=match_map(before);new=match_map(after)
+            dst.execute("BEGIN IMMEDIATE")
+            changes,skipped,conflicts,after=safe_replay(dst,src,candidate,before,lambda:bridge(c,dst,s))
+            old=match_map(before);new=match_map(after)
             if any(new.get(k)!=v for k,v in old.items()):raise ValueError("existing unique mapping would change")
             if any(new.get(r["direction_id"])!=match_map(candidate)[r["direction_id"]] for r in changes):raise ValueError("repair mapping not preserved")
             if dst.execute("PRAGMA integrity_check").fetchall()!=[("ok",)] or dst.execute("PRAGMA foreign_key_check").fetchone():raise ValueError("database integrity failure")
-        report={"status":"migration_preview_only","publication":"disabled","live_source":str(live),"run_id":pointer["run_id"],"before":before["counts"],"after":after["counts"],"matched_stop_occurrences":after["matched_stop_occurrences"],"changes":changes,"skipped":skipped,"added_stops":sum(r["stops"] for r in changes)}
+        report={"status":"migration_preview_only","publication":"disabled","live_source":str(live),"run_id":pointer["run_id"],"before":before["counts"],"after":after["counts"],"matched_stop_occurrences":after["matched_stop_occurrences"],"changes":changes,"skipped":skipped,"mapping_conflicts":conflicts,"added_stops":sum(r["stops"] for r in changes)}
         if a.date:report["reference_audit"]=audit(c,after,a.date)
     (a.output/"report.json").write_text(json.dumps(report,ensure_ascii=False,indent=2))
     print(json.dumps({**report,"changes":dict(Counter(r["action"] for r in changes))},ensure_ascii=False))
