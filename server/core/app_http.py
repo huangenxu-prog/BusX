@@ -1,0 +1,145 @@
+"""Loopback App pilot: exact target batch references, optional existing live API.
+Candidate historical times remain separate from live arrivals. Never publishes.
+"""
+import argparse
+import datetime as dt
+import http.client
+import json
+import re
+import sqlite3
+import threading
+from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlsplit,parse_qs,urlencode
+from app_reference import ZONE,target_index,target_reference,select
+from business_http import latest
+from business_query import metadata
+from segment_bridge import bridge
+
+TARGET=re.compile(r"(2026[A-Za-z0-9_-]+),([1-9][0-9]{0,2}),(2026[A-Za-z0-9_-]+)")
+RUN=re.compile(r"\d{4}-\d{2}-\d{2}-[a-f0-9]{32}")
+
+def targets(q):
+    if set(q)!={"target"} or not 1<=len(q["target"])<=10:raise ValueError("target count")
+    out=[]
+    for value in q["target"]:
+        m=TARGET.fullmatch(value)
+        if not m or int(m[2])>=999:raise ValueError("target identity")
+        out.append((m[1],int(m[2]),m[3]))
+    return out
+
+def read_only(path):
+    return sqlite3.connect(Path(path).resolve(strict=True).as_uri()+"?mode=ro",uri=True,timeout=5)
+
+class Catalogue:
+    def __init__(self,business,analysis,legacy):
+        self.business=Path(business);self.analysis=Path(analysis).resolve(strict=True)
+        self.legacy=Path(legacy).resolve(strict=True)
+        self.lock=threading.Lock();self.cached=None
+    def snapshot(self):
+        with self.lock:
+            path,pointer=latest(self.business)
+            run=pointer["run_id"]
+            if not RUN.fullmatch(run):raise ValueError("invalid run")
+            stage=(self.analysis/run/"stage.db").resolve(strict=True)
+            if stage.parent!=self.analysis/run:raise ValueError("stage outside run")
+            # A new immutable snapshot or catalogue file invalidates the cache.
+            stat=self.legacy.stat()
+            key=(path,run,stat.st_ino,stat.st_size,stat.st_mtime_ns)
+            if self.cached and self.cached[0]==key:return self.cached[1:]
+            with closing(read_only(path)) as c, closing(read_only(self.legacy)) as l, closing(read_only(stage)) as s:
+                for db in (c,l,s):db.execute("BEGIN")
+                meta=metadata(c)
+                if any(meta.get(k)!=pointer.get(k) for k in ("start","end_exclusive","line_snapshot","relation_snapshot","counts")):
+                    raise ValueError("snapshot metadata mismatch")
+                m=bridge(c,l,s)
+                result=(path,run,target_index(m),m["counts"],m["matched_stop_occurrences"])
+            self.cached=(key,*result)
+            return result
+    def references(self,keys,now):
+        path,run,index,counts,stops=self.snapshot()
+        with closing(read_only(path)) as c:
+            c.execute("BEGIN")
+            return run,[target_reference(c,index,*k,now) for k in keys]
+
+def fetch_live(port,keys):
+    # Fixed loopback endpoint; no redirect or direct provider request.
+    conn=http.client.HTTPConnection("127.0.0.1",port,timeout=18)
+    try:
+        q=urlencode([("target",f"{sid},{p},{st}") for sid,p,st in keys])
+        conn.request("GET","/v1/arrivals/batch?"+q)
+        response=conn.getresponse()
+        raw=response.read(2_000_001)
+        if response.status!=200 or len(raw)>2_000_000:raise ValueError("live response")
+        rows=json.loads(raw)["items"]
+        if not isinstance(rows,list) or len(rows)!=len(keys):raise ValueError("live cardinality")
+        for r,k in zip(rows,keys):
+            if (r.get("segment_id"),r.get("position"),r.get("station_id"))!=k:raise ValueError("live target mismatch")
+        return rows
+    finally:conn.close()
+
+def combined(keys,historical,live):
+    if len(keys)!=len(historical) or len(keys)!=len(live):raise ValueError("batch cardinality")
+    out=[]
+    for k,h,r in zip(keys,historical,live):
+        if any((x.get("segment_id"),x.get("position"),x.get("station_id"))!=k for x in (h,r)):
+            raise ValueError("batch identity mismatch")
+        item=select(r,h)
+        out.append(dict(r,**{"reference_mode":item["mode"],"historical_reference":item["historical_reference"]}))
+    return out
+
+def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self,code,body):
+            raw=json.dumps(body,ensure_ascii=False).encode()
+            self.send_response(code)
+            self.send_header("Content-Type","application/json; charset=utf-8")
+            self.send_header("Cache-Control","no-store")
+            self.send_header("Content-Length",str(len(raw)))
+            self.end_headers();self.wfile.write(raw)
+        def do_GET(self):
+            try:
+                u=urlsplit(self.path)
+                q=parse_qs(u.query,keep_blank_values=True,strict_parsing=True,max_num_fields=10)
+                if u.path=="/v1/app/status" and not q:
+                    _,run,_,counts,stops=catalogue.snapshot()
+                    self.reply(200,{"status":"candidate_only","run_id":run,"counts":counts,"matched_stop_occurrences":stops,"publication":"disabled"})
+                    return
+                if u.path not in ("/v1/app/references/batch","/v1/app/arrivals/batch"):
+                    self.reply(404,{"status":"unknown_endpoint"});return
+                try:keys=targets(q)
+                except ValueError:self.reply(400,{"status":"invalid_target"});return
+                if u.path.endswith("/arrivals/batch"):
+                    if live is None:self.reply(503,{"status":"live_adapter_disabled"});return
+                    # Never synthesize a live failure into an eligible historical result.
+                    rows=live(keys)
+                    try:
+                        run,historical=catalogue.references(keys,clock())
+                        items=combined(keys,historical,rows)
+                    except (OSError,ValueError,KeyError,sqlite3.Error,RuntimeError):
+                        run=None
+                        items=[dict(r,reference_mode="realtime" if r.get("status")=="predicted" and r.get("arrivals") else "unavailable",historical_reference=None) for r in rows]
+                else:run,items=catalogue.references(keys,clock())
+                self.reply(200,{"run_id":run,"publication":"disabled","items":items})
+            except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,RuntimeError,http.client.HTTPException):
+                self.reply(503,{"status":"candidate_unavailable","publication":"disabled"})
+        def do_POST(self):self.reply(405,{"status":"read_only"})
+        def do_PUT(self):self.do_POST()
+        def do_PATCH(self):self.do_POST()
+        def do_DELETE(self):self.do_POST()
+    return Handler
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    for k in ("business","analysis","legacy"):p.add_argument("--"+k,type=Path,required=True)
+    p.add_argument("--port",type=int,default=18766)
+    p.add_argument("--live-port",type=int)
+    a=p.parse_args()
+    if not 1024<=a.port<=65535 or (a.live_port is not None and (not 1024<=a.live_port<=65535 or a.port==a.live_port)):
+        p.error("invalid port")
+    c=Catalogue(a.business,a.analysis,a.legacy)
+    c.snapshot()
+    live=(lambda keys:fetch_live(a.live_port,keys)) if a.live_port else None
+    with ThreadingHTTPServer(("127.0.0.1",a.port),handler(c,live)) as server:server.serve_forever()
+if __name__=="__main__":main()
