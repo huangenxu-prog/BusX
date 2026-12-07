@@ -157,6 +157,11 @@ struct FusionAPISmoke {
         precondition(platform.stations.first?.lines?.first?.catalogId == "line:20261")
         let nearby = try await api.nearby(latitude:29.9,longitude:120.6)
         precondition(nearby.stops.first?.physicalStId == "2026101")
+        let clock = ISO8601DateFormatter()
+        let morning = clock.date(from: "2026-12-07T11:49:00+08:00")!
+        let evening = clock.date(from: "2026-12-07T20:15:22+08:00")!
+        let later = clock.date(from: "2026-12-07T20:48:38+08:00")!
+        precondition(TransitAPI.referenceClocks([later, evening, evening, morning.addingTimeInterval(-1)], at: morning) == ["20:15", "20:48"])
         print("FUSION_SWIFT_SMOKE_OK")
     }
 }
