@@ -94,7 +94,7 @@ final class StationBoardStore: ObservableObject {
     }
     @Published private(set) var routes: [BusRoute] = []
     @Published private(set) var stationTitle = "正在定位"
-    @Published private(set) var status = "定位后查询本站公交"
+    @Published private(set) var status = "等一下下"
     @Published private(set) var nearby: [TransitAPI.NearbyStop] = []
     @Published private(set) var selectedID: String?
     @Published private(set) var revision = 0
@@ -102,7 +102,7 @@ final class StationBoardStore: ObservableObject {
     private var platformChoices: [TransitAPI.NearbyStop] = []
     private var oppositeIDs = Set<String>()
     var distanceText: String {
-        guard let d = nearby.first(where: { $0.id == selectedID })?.distance, d.isFinite, d >= 0 else { return "距离待确认" }
+        guard let d = nearby.first(where: { $0.id == selectedID })?.distance, d.isFinite, d >= 0 else { return "等等噶" }
         return "离侬大概 \(Int(d.rounded())) 米"
     }
     func isOpposite(_ stop: TransitAPI.NearbyStop) -> Bool {
@@ -331,14 +331,14 @@ final class StationBoardStore: ObservableObject {
         token = id
         publish(Date())
         guard let location, location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 1500 else {
-            nearby = []; selectedID = nil; stationTitle = "等待有效定位"
-            status = "请开启定位或重新定位"; return
+            nearby = []; selectedID = nil; stationTitle = "等定位"
+            status = "定位不到你"; return
         }
         guard let api = try? live.api() else {
             status = "公交服务未配置"; return
         }
         fusionMode = api.fusionMode
-        if rows.isEmpty { stationTitle = "正在查找附近站台"; status = "稍微等些，马上就好！" }
+        if rows.isEmpty { stationTitle = "正在看附近站台"; status = "稍微等些，马上就好！" }
         do {
             // Approximate coordinates are sent to the configured transit service.
             let lat = (location.coordinate.latitude * 10000).rounded() / 10000
@@ -353,7 +353,7 @@ final class StationBoardStore: ObservableObject {
             guard let anchor = candidates.first(where: { $0.id == manualID }) ??
                     platformChoices.first(where: { $0.id == manualID }) ?? candidates.first,
                   let physical = anchor.physicalStId else {
-                stationTitle = "附近无公交站"; status = "未找到可查询站台"; selectedID = nil; return
+                stationTitle = "旁边没公交站"; status = "哈哈哈，查不到"; selectedID = nil; return
             }
             let detail = try await api.stopDetail(physicalID: physical, namesakeID: api.fusionMode ? anchor.namesakeStId : nil)
             try Task.checkCancellation()

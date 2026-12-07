@@ -155,12 +155,12 @@ struct ShaoxingHomeHeader: View {
     let routeCount: Int
     let onSelectStation: () -> Void
     var officialSource = false
-    var distanceText = "距离待确认"
+    var distanceText = "等等噶"
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "mappin").font(.system(size: 13, weight: .bold))
-                Text("本站：").font(.system(size: 14, weight: .medium))
+                Text("本站").font(.system(size: 14, weight: .medium))
             }.foregroundStyle(ShaoxingTheme.green)
             Text(stationTitle).font(.system(size: 36, weight: .bold, design: .serif))
                 .tracking(1).foregroundStyle(ShaoxingTheme.ink)
@@ -192,11 +192,11 @@ struct RouteCardView: View {
     var minimumHeight: CGFloat = 0
     private var fareText: String {
         let value = route.fare.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.isEmpty || value == "—" { return "票价：未知" }
+        if value.isEmpty || value == "—" { return "票价：勿接头" }
         return "票价：" + value.replacingOccurrences(of: "元", with: "块")
     }
     private var status: String {
-        if !route.referenceClocks.isEmpty { return "昨日记录" }
+        if !route.referenceClocks.isEmpty { return "昨天记录" }
         if let m = route.arrival { return m <= 3 ? "马上进站" : "预计到站" }
         if route.arrivalStatus == "暂无到站预测" { return "勿晓得" }
         if route.arrivalStatus == "更新失败" { return "哎呀，出问题哉" }
@@ -228,7 +228,7 @@ struct RouteCardView: View {
                     metric(route.arrival, clock: route.referenceClocks.first, big: true)
                 }.frame(width: 118, alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(!route.referenceClocks.isEmpty ? "后续记录" : "下一趟").font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
+                    Text(!route.referenceClocks.isEmpty ? "后头记录" : "下一趟").font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
                     metric(route.next, clock: route.referenceClocks.dropFirst().first, big: false)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 14) {
@@ -283,7 +283,7 @@ struct ShaoxingHomeView: View {
     let onRetry: () -> Void
     let onOpenRoute: (ShaoxingRouteItem) -> Void
     var officialSource = false
-    var distanceText = "距离待确认"
+    var distanceText = "等等噶"
 
     var body: some View {
         VStack(spacing: 0) {
@@ -297,7 +297,7 @@ struct ShaoxingHomeView: View {
                             VStack(spacing: 12) {
                                 Image(systemName: "bus").font(.system(size: 28))
                                 Text(emptyStatus).multilineTextAlignment(.center)
-                                Button("重新定位并刷新", action: onRetry)
+                                Button("重新定位", action: onRetry)
                                     .font(.system(size: ShaoxingTheme.TypeSize.destination, weight: .semibold))
                             }
                             .foregroundStyle(ShaoxingTheme.secondary)

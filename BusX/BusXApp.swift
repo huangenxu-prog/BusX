@@ -47,7 +47,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     private var active = false
     @Published private(set) var fix: CLLocation?
     @Published private(set) var revision = 0
-    @Published private(set) var status = "定位未启用"
+    @Published private(set) var status = "定位打开呀"
     override init() {
         super.init()
         manager.delegate = self
@@ -58,16 +58,16 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
         active = true
         switch manager.authorizationStatus {
         case .notDetermined:
-            status = "等待定位授权"
+            status = "等待定位"
             manager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
             status = "正在定位"
             manager.startUpdatingLocation()
             manager.requestLocation()
         case .denied, .restricted:
-            clear("定位权限未开启")
+            clear("要同意定位")
         @unknown default:
-            clear("定位不可用")
+            clear("定位用勿来")
         }
     }
     func stop() {
@@ -80,7 +80,7 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
     }
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {
-            clear("定位权限未开启")
+            clear("要同意定位")
         } else if active && (manager.authorizationStatus == .authorizedWhenInUse || manager.authorizationStatus == .authorizedAlways) {
             locate()
         }
@@ -94,10 +94,10 @@ final class LocationService: NSObject, ObservableObject, CLLocationManagerDelega
             old.distance(from: point) >= 35 || abs(old.horizontalAccuracy - point.horizontalAccuracy) >= 50
         } ?? true
         if changed { fix = point; revision += 1 }
-        status = point.horizontalAccuracy > 100 ? "定位精度较低" : "定位成功"
+        status = point.horizontalAccuracy > 100 ? "定位勿大准" : "定位成功"
     }
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        if fix == nil { status = "定位失败，请重试" }
+        if fix == nil { status = "定位失败啦！" }
     }
 }
 
@@ -266,7 +266,7 @@ private struct HomeView: View {
                                 Text(board.isOpposite(stop) ? stop.sn + "（对面车站）" : (stop.sn == board.stationTitle && stop.id != board.selectedID ? stop.sn + "（其他站台）" : stop.sn)).foregroundStyle(ink)
                                 Spacer()
                                 if let distance = stop.distance, distance.isFinite {
-                                    Text("约 \(Int(distance)) 米").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
+                                    Text("大概\(Int(distance)) 米").font(.system(size: ShaoxingTheme.TypeSize.caption)).foregroundStyle(muted)
                                 }
                                 if board.selectedID == stop.id { Image(systemName: "checkmark").foregroundStyle(orange) }
                             }
@@ -279,7 +279,7 @@ private struct HomeView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("关闭") { choosingStation = false }
+                        Button("关掉") { choosingStation = false }
                     }
                 }
             }
@@ -494,7 +494,7 @@ private struct SearchPage: View {
                 results = value; loading = false
             } catch is CancellationError {
             } catch {
-                if !Task.isCancelled { self.error = !hasMatches(cached) ? "查询失败，请重试" : nil; loading = false }
+                if !Task.isCancelled { self.error = !hasMatches(cached) ? "查不到，再试试看" : nil; loading = false }
             }
         }
     }
@@ -573,7 +573,7 @@ private struct SearchPage: View {
                 }
             }
             if (mode == 2 || lines.isEmpty) && (mode == 1 || stops.isEmpty) {
-                ContentUnavailableView("没有匹配结果", systemImage: "magnifyingglass")
+                ContentUnavailableView("查不到", systemImage: "magnifyingglass")
             }
         }
     }
@@ -662,7 +662,7 @@ private struct StopPage: View {
                         Image(systemName: "mappin.and.ellipse").font(.system(size: 30)).foregroundStyle(orange)
                         VStack(alignment: .leading, spacing: 5) {
                             Text(name).font(.system(size: 30, weight: .bold)).foregroundStyle(ink)
-                            Text("共 \(Set(detail.stations.flatMap { ($0.lines ?? []).map(\.name) }).count) 条公交线路经停").foregroundStyle(muted)
+                            Text("共 \(Set(detail.stations.flatMap { ($0.lines ?? []).map(\.name) }).count) 条公交线路路过").foregroundStyle(muted)
                         }
                         Spacer()
                     }
@@ -671,11 +671,11 @@ private struct StopPage: View {
                     StopPlatformCard(platform: detail.stations[index], index: index + 1)
                 }
                 if detail.stations.isEmpty {
-                    ContentUnavailableView("暂无站点数据", systemImage: "bus")
+                    ContentUnavailableView("没有站点数据", systemImage: "bus")
                 }
             }.padding(12)
         } else if loadFailed {
-            Button("查询失败，重新加载") { retry += 1 }.padding()
+            Button("查不到，再试试") { retry += 1 }.padding()
         } else {
             ProgressView("正在加载站台").padding()
         }
@@ -966,9 +966,9 @@ private struct DetailPage: View {
                             }
                         }
                         HStack(spacing: 14) {
-                            arrivalColumn(arrivals.first?.historical == true ? "昨日记录" : "下一辆", value: arrivals.first, primary: true)
+                            arrivalColumn(arrivals.first?.historical == true ? "昨天记录" : "下一辆", value: arrivals.first, primary: true)
                             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 64)
-                            arrivalColumn(arrivals.first?.historical == true ? "后续记录" : "再下一辆", value: arrivals.dropFirst().first, primary: false)
+                            arrivalColumn(arrivals.first?.historical == true ? "后头记录" : "再下一辆", value: arrivals.dropFirst().first, primary: false)
                         }.padding(18)
                             .background(LinearGradient(colors: [ShaoxingTheme.green, ShaoxingTheme.green.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
                         Surface {
@@ -1098,7 +1098,7 @@ private struct DetailPage: View {
                     detailAction("刷新", "arrow.clockwise") { nonce += 1 }
                     if route.directions.count > 1 {
                         Divider().frame(height: 30)
-                        detailAction("切换方向", "arrow.left.arrow.right") {
+                        detailAction("换个方向", "arrow.left.arrow.right") {
                             if let index = route.directions.firstIndex(where: { $0.id == lineID }) {
                                 lineID = route.directions[(index + 1) % route.directions.count].id
                                 positions = []; positionObserved = nil; positionLineID = nil
@@ -1161,9 +1161,9 @@ private struct DetailPage: View {
         if let day = formatter.date(from: reference.service_date),
            let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
            reference.sample_dates == [formatter.string(from: yesterday)] {
-            return "昨日实际记录，可能不完整，非计划时间表。"
+            return "昨日实际记录，可能不完整，不是公交公司时间表。"
         }
-        return "根据\(reference.sample_dates.max() ?? "近期")时间估算，非计划时间表。"
+        return "根据\(reference.sample_dates.max() ?? "近期")时间估算，不是公交公司时间表。"
     }
     private func arrivalColumn(_ title: String, value: Arrival?, primary: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
