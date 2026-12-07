@@ -160,6 +160,18 @@ struct TransitAPI {
         var historicalReference: [Date]? = nil
         var arrivalStatus: String? = nil
     }
+    // A partial historical observation is a clock time, not a wait estimate.
+    static func referenceClocks(_ values: [Date], at now: Date) -> [String] {
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.calendar = Calendar(identifier: .gregorian)
+        clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        clock.dateFormat = "HH:mm"
+        var seen = Set<String>()
+        return values.filter { $0 >= now }.sorted().map { clock.string(from: $0) }
+            .filter { seen.insert($0).inserted }
+    }
+
     struct ETA: Decodable {
         let travelTime: Int?
         let arrivalTime: Int64?
