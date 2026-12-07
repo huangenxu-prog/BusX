@@ -12,3 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s server/core -v
       - run: python3 -m compileall -q server/core
+      - name: Swift fusion API regression
+        run: |
+          swiftc --version
+          swiftc -parse-as-library BusX/TransitAPI.swift BusX/TransitStaticCache.swift server/FusionAPISmoke.swift -o /tmp/busx-fusion-test
+          /tmp/busx-fusion-test
