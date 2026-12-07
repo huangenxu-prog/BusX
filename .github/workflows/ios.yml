@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   build:
-    if: ${{ github.ref_name != 'rebuild/clean-architecture' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[compile-only]') }}
+    if: ${{ github.ref_name != 'rebuild/clean-architecture' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[compile-only]') || contains(github.event.head_commit.message, '[package-ipa]') }}
     runs-on: macos-26
     timeout-minutes: 25
     steps:
