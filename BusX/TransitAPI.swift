@@ -161,7 +161,20 @@ struct TransitAPI {
         var historicalReference: [Date]? = nil
         var arrivalStatus: String? = nil
     }
-    // A partial historical observation is a clock time, not a wait estimate.
+    // Historical observations are server-projected absolute times, never live vehicle ETAs.
+    // Deduplicate by projected clock minute; discard elapsed or out-of-range timestamps.
+    static func referenceMinutes(_ values: [Date], at now: Date) -> [Int] {
+        var seen = Set<Double>()
+        return values.filter {
+            let delta = $0.timeIntervalSince(now)
+            return delta.isFinite && (0...86400).contains(delta)
+        }.sorted().compactMap { date in
+            let minute = floor(date.timeIntervalSince1970 / 60)
+            guard seen.insert(minute).inserted else { return nil }
+            return Int(ceil(date.timeIntervalSince(now) / 60))
+        }
+    }
+
     static func referenceClocks(_ values: [Date], at now: Date) -> [String] {
         let clock = DateFormatter()
         clock.locale = Locale(identifier: "en_US_POSIX")

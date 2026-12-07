@@ -179,6 +179,16 @@ struct FusionAPISmoke {
         let evening = clock.date(from: "2026-12-07T20:15:22+08:00")!
         let later = clock.date(from: "2026-12-07T20:48:38+08:00")!
         precondition(TransitAPI.referenceClocks([later, evening, evening, morning.addingTimeInterval(-1)], at: morning) == ["20:15", "20:48"])
+        let current = clock.date(from: "2026-12-07T17:43:00+08:00")!
+        let first = clock.date(from: "2026-12-07T17:50:00+08:00")!
+        let second = clock.date(from: "2026-12-07T18:00:00+08:00")!
+        let refs = [second, first, first.addingTimeInterval(10), current.addingTimeInterval(-1)]
+        precondition(TransitAPI.referenceMinutes(refs, at: current) == [7, 17])
+        precondition(TransitAPI.referenceMinutes(refs, at: current.addingTimeInterval(60)) == [6, 16])
+        precondition(TransitAPI.referenceMinutes([first, second], at: first.addingTimeInterval(1)) == [10])
+        precondition(TransitAPI.referenceMinutes([first], at: first) == [0])
+        precondition(TransitAPI.referenceMinutes([], at: current).isEmpty)
+        print("HISTORICAL_COUNTDOWN_OK")
         print("FUSION_SWIFT_SMOKE_OK")
     }
 }

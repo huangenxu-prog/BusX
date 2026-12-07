@@ -45,6 +45,8 @@ def main():
                     "segment":item.get("segment_id"),"position":item.get("position"),"station":item.get("station_id"),
                     "status":item.get("status"),"old_status":old.get("status"),"mode":item.get("reference_mode"),
                     "live_count":len(item.get("arrivals") or []),"reference_count":len(hist.get("samples") or []),
+                    "live_source_status":item.get("live_source_status"),"history_status":item.get("history_status"),
+                    "upstream_reason":old.get("reason"),"upstream_error":old.get("error"),
                     "reference_first":[s["reference_at"] for s in hist.get("samples",[])[:2]]})
     print("STATION_PROBE_DONE",flush=True)
 if __name__=="__main__":main()

@@ -280,7 +280,7 @@ final class StationBoardStore: ObservableObject {
                     let remaining = Double(seconds) - max(0, now.timeIntervalSince(snapshot.time))
                     return remaining >= 0 ? Int(ceil(remaining)) : nil
                 }.sorted()
-                let references = fresh ? TransitAPI.referenceClocks(snapshot?.historicalReference ?? [], at: now) : []
+                let references = fresh ? TransitAPI.referenceMinutes(snapshot?.historicalReference ?? [], at: now) : []
                 let useReference = estimates.isEmpty && !references.isEmpty
                 func minutes(_ index: Int) -> Int? {
                     estimates.indices.contains(index) ? Int(ceil(Double(estimates[index]) / 60)) : nil
@@ -291,7 +291,7 @@ final class StationBoardStore: ObservableObject {
                 return Direction(id: entry.lineID, destination: entry.destination, first: entry.first,
                     last: entry.last, fare: entry.fare, station: entry.station, stationID: entry.stationID,
                     stationOrder: entry.order, distance: nil, arrival: minutes(0), next: minutes(1),
-                    stations: [], vehicleOrders: [], arrivalStatus: message, referenceClocks: useReference ? Array(references.prefix(2)) : [])
+                    stations: [], vehicleOrders: [], arrivalStatus: message, referenceMinutes: useReference ? Array(references.prefix(2)) : [])
             }
             return BusRoute(id: key, directions: directions, originalName: entries.first?.name)
         }
