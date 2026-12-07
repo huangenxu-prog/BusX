@@ -14,7 +14,8 @@ def live(status,arrivals=None):return {**{k:H[k] for k in ("segment_id","positio
 class Fake:
     fail=False
     def snapshot(self):return None,"run",{},{"unique_candidate":1},2
-    def references(self,keys,now):
+    def references(self,keys,now,full_day=False):
+        self.full_day=full_day
         if self.fail:raise OSError("missing snapshot")
         return "run",[dict(H,segment_id=s,position=p,station_id=st) for s,p,st in keys]
 class AppHttpTests(unittest.TestCase):
@@ -55,6 +56,14 @@ class AppHttpTests(unittest.TestCase):
     def test_target_changed_and_mismatch(self):
         self.assertIsNone(combined([KEY],[H],[live("target_changed")])[0]["historical_reference"])
         with self.assertRaises(ValueError):combined([KEY],[H],[dict(live("not_verified"),station_id="other")])
+    def test_origin_day_no_live_request(self):
+        self.live=[]
+        code,r=self.get("/v1/app/arrivals/batch?scope=origin_day&target=2026seg,1,2026stop")
+        self.assertEqual(code,200)
+        self.assertTrue(self.cat.full_day)
+        self.assertEqual(r["items"][0]["position"],1)
+        self.assertEqual(self.get("/v1/app/arrivals/batch?scope=origin_day&target=2026seg,2,2026stop")[0],400)
+        self.assertEqual(self.get("/v1/app/arrivals/batch?scope=unknown&target=2026seg,1,2026stop")[0],400)
     def test_reference_failure(self):
         self.cat.fail=True
         self.assertEqual(self.get("/v1/app/references/batch"+self.target)[0],503)
