@@ -22,9 +22,10 @@ def target_index(mapping):
         index[sid]=(r["direction_id"],{p["position"]:p["station_id"] for p in m["positions"]})
     return index
 
-def target_reference(candidate,index,sid,position,station,now):
+def target_reference(candidate,index,sid,position,station,now,full_day=False):
     if now.tzinfo is None:raise ValueError("timezone required")
     now=now.astimezone(ZONE)
+    if full_day and position!=1:raise ValueError("origin only")
     out={"segment_id":sid,"position":position,"station_id":station,
          "date":now.date().isoformat(),"source_date":(now.date()-dt.timedelta(days=1)).isoformat(),
          "status":"no_reference","is_realtime":False,"publication":"disabled",
@@ -34,7 +35,7 @@ def target_reference(candidate,index,sid,position,station,now):
         return dict(out,reason="target_not_matched")
     result=reference(candidate,entry[0],position,out["date"])
     out["samples"]=[s for s in result["samples"]
-                    if dt.datetime.fromisoformat(s["reference_at"]).replace(tzinfo=ZONE)>=now]
+                    if full_day or dt.datetime.fromisoformat(s["reference_at"]).replace(tzinfo=ZONE)>=now]
     if out["samples"]:out["status"]="candidate_only"
     else:out["reason"]=result.get("reason","no_remaining_yesterday_times")
     return out
