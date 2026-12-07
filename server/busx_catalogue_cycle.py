@@ -36,7 +36,7 @@ def cycle(c,folder,check,limit=50,preview_fn=apply_preview):
     with closing(sqlite3.connect(':memory:')) as preview:
         c.backup(preview)
         preview.execute('PRAGMA foreign_keys=ON')
-        report=preview_fn(preview,check)
+        report=preview_fn(preview,lambda:check(preview))
         selected=[r for r in report['changes'] if eligible(c,r)][:limit]
         (folder/'preview.json').write_text(json.dumps(report,ensure_ascii=False,indent=2))
         out={'status':'no_eligible_changes','preview_changes':len(report['changes']),
