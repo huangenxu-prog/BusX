@@ -1,6 +1,7 @@
 """Target-stop ETA adapter. No calculated or fabricated arrival predictions."""
 from concurrent.futures import ThreadPoolExecutor
 from busx_backoff import Backoff
+from busx_history import record
 from http.client import HTTPException
 import json
 import math
@@ -118,7 +119,8 @@ def query(c,segment,position,getter=fetch_target):
 
 class ArrivalCache:
     """Bounded cache for one verified direction and target occurrence."""
-    def __init__(self,getter=fetch_target,clock=time.monotonic,wall=time.time):
+    def __init__(self,getter=fetch_target,clock=time.monotonic,wall=time.time,archive=None):
+        self.archive=archive
         self.getter=getter
         self.backoff=Backoff(clock)
         self.clock=clock
@@ -165,6 +167,8 @@ class ArrivalCache:
             self.inflight.add(key)
         try:
             data=parse_arrivals(target,self.getter(target),now=self.wall())
+            if data['arrivals'] is not None:
+                record(self.archive,'prediction',target['line_id'],data['received_at'],target,data)
             with self.lock:
                 if data["arrivals"] is not None:
                     self.entries[key]=(self.clock(),data)

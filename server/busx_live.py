@@ -1,5 +1,6 @@
 """Internal live snapshot adapter; callers must resolve verified direction first."""
 from busx_backoff import Backoff
+from busx_history import record
 from http.client import HTTPException
 import json
 import math
@@ -18,7 +19,8 @@ def fetch_detail(source_id):
     return json.loads(raw)
 
 class LiveCache:
-    def __init__(self, getter=fetch_detail, clock=time.monotonic, wall=time.time):
+    def __init__(self, getter=fetch_detail, clock=time.monotonic, wall=time.time, archive=None):
+        self.archive=archive
         self.getter=getter
         self.backoff=Backoff(clock)
         self.clock=clock
@@ -79,8 +81,11 @@ class LiveCache:
                 if not (1<=order<=len(actual) and 29<=lat<=31 and 119<=lon<=122):
                     raise ValueError("invalid vehicle location")
                 buses.append({"bus_id":str(v["busId"]),"order":order,"latitude":lat,"longitude":lon})
+            stamp=int(self.wall())
+            record(self.archive,'position',source_id,stamp,{'ordered_stops':actual},
+                   {'vehicles':buses,'upstream_real_data':d.get('realData') is True})
             with self.lock:
-                self.entries[key]=(self.clock(),int(self.wall()),buses)
+                self.entries[key]=(self.clock(),stamp,buses)
                 self.entries.move_to_end(key)
                 self.retry.pop(key,None)
                 while len(self.entries)>self.capacity:

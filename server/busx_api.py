@@ -14,6 +14,7 @@ from busx_detail import validate
 from decimal import Decimal, InvalidOperation
 from busx_live import LiveCache
 from busx_arrivals import ArrivalCache
+from busx_history import HistoryArchive
 import threading
 
 def rows(c, sql, args=()):
@@ -328,9 +329,17 @@ def main():
     p.add_argument("--db",default="/opt/busx-fusion/busx_staging.sqlite3")
     p.add_argument("--port",type=int,default=8788)
     p.add_argument("--enable-live",action="store_true",help="enable verified directions only")
+    p.add_argument('--history-db',type=Path,help='opt-in independent archive; operator must authorize storage')
     args=p.parse_args()
-    live_cache=LiveCache() if args.enable_live else None
-    arrival_cache=ArrivalCache() if args.enable_live else None
+    archive=None
+    if args.history_db:
+        catalogue=Path(args.db).resolve(strict=True)
+        history=args.history_db.resolve()
+        if not args.enable_live or history==catalogue or (history.exists() and history.samefile(catalogue)):
+            p.error('history requires enabled live and separate database')
+        archive=HistoryArchive(history)
+    live_cache=LiveCache(archive=archive) if args.enable_live else None
+    arrival_cache=ArrivalCache(archive=archive) if args.enable_live else None
     if live_cache is not None:
         arrival_cache.slots=live_cache.slots
         arrival_cache.backoff=live_cache.backoff
