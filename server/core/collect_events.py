@@ -98,8 +98,9 @@ def sweep(db, fetch, cutoff, *, delay=5, sleep=time.sleep, max_pages=None):
     prior = load(db, "last_sweep")
     # Only an earlier completed date-boundary sweep covering this cutoff
     # can authorize a shorter incremental scan.
-    prior_ids = set(prior["head_ids"]) if prior and prior["cutoff"] <= cutoff else set()
-    if prior and prior["head_hash"] == head_hash and prior["cutoff"] <= cutoff and not state:
+    prior_usable = bool(prior and prior["cutoff"] <= cutoff and not prior.get("boundary_anomalies"))
+    prior_ids = set(prior["head_ids"]) if prior_usable else set()
+    if prior_usable and prior["head_hash"] == head_hash and not state:
         return {"status":"unchanged_head", "inserted":0,
                 "note":"head unchanged; not a completeness claim"}
 
@@ -110,10 +111,13 @@ def sweep(db, fetch, cutoff, *, delay=5, sleep=time.sleep, max_pages=None):
     if not valid:
         state = {"cutoff":cutoff, "head_hash":head_hash, "head_ids":head_ids,
                  "page":0, "last_hash":None, "last_oldest":None,
-                 "older":0, "prior_seen":[], "overlap":0}
+                 "older":0, "prior_seen":[], "overlap":0, "boundary_anomalies":0}
         with db:
             save(db,"active",state)
 
+    state.setdefault("boundary_anomalies",0)
+    if state["boundary_anomalies"]:
+        prior_ids=set()
     inserted = 0
     pages = 0
     while max_pages is None or pages < max_pages:
@@ -125,7 +129,33 @@ def sweep(db, fetch, cutoff, *, delay=5, sleep=time.sleep, max_pages=None):
             # Empty deep page may be an API limit, not evidence of coverage.
             raise RuntimeError("empty page before verified stopping boundary")
         if state["last_oldest"] and rows[0][3] > state["last_oldest"]:
-            raise RuntimeError("page boundary out of order; checkpoint retained")
+            # Retry this page, not the entire sweep. Preserve raw order and hash.
+            previous_oldest=state["last_oldest"]
+            print("page",page,"boundary_overlap_retry","previous_oldest",previous_oldest,
+                  "newest",rows[0][3],"oldest",rows[-1][3],flush=True)
+            with db:
+                added,conflicts=store_page(db,rows,cutoff)
+                inserted+=added
+            rows=get(page)
+            if not rows:
+                raise RuntimeError("empty boundary retry; checkpoint retained")
+            if rows[0][3]>previous_oldest:
+                if rows[-1][3]>previous_oldest:
+                    with db:
+                        added,conflicts=store_page(db,rows,cutoff)
+                        inserted+=added
+                    print("page",page,"boundary_reversed","previous_oldest",previous_oldest,
+                          "newest",rows[0][3],"oldest",rows[-1][3],flush=True)
+                    raise RuntimeError("page boundary reversed after retry; checkpoint retained")
+                # A persistent overlap can still contain older records. Save them
+                # but do not authorize a future incremental short-cut.
+                print("page",page,"boundary_overlap_accepted","previous_oldest",previous_oldest,
+                      "newest",rows[0][3],"oldest",rows[-1][3],flush=True)
+            # Even if retry resolves it, source instability was observed.
+            state["boundary_anomalies"]+=1
+            state["overlap"]=0
+            state["older"]=0
+            prior_ids=set()
         old = state["older"] + 1 if rows[0][3][:10] < cutoff else 0
         seen = set(state["prior_seen"]) | (prior_ids & {r[0] for r in rows})
         # After the entire previous head is found, scan five extra pages.
@@ -147,13 +177,15 @@ def sweep(db, fetch, cutoff, *, delay=5, sleep=time.sleep, max_pages=None):
             reason = "date_boundary" if old >= 5 else "prior_head_overlap"
             result = {"status":"sweep_observed","reason":reason,"page":page,
                       "inserted":inserted,"cutoff":cutoff,"head_hash":head_hash,
+                      "boundary_anomalies":state["boundary_anomalies"],"coverage":"unverified",
                       "head_ids":head_ids,"head_time":head[0][3],
                       "completed_at":dt.datetime.now(ZONE).isoformat()}
             with db:
                 save(db,"last_sweep",result)
                 db.execute("DELETE FROM collector_state WHERE key='active'")
             return result
-    return {"status":"checkpointed","page":state["page"],"inserted":inserted}
+    return {"status":"checkpointed","page":state["page"],"inserted":inserted,
+            "boundary_anomalies":state["boundary_anomalies"]}
 
 
 def adapter(source):
