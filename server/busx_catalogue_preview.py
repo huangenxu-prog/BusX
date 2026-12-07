@@ -135,7 +135,7 @@ def apply_preview(c,check=None):
         new=check()
         if any(new.get(k)!=v for k,v in before.items()):raise ValueError('historical mapping regression')
     else:new={}
-    if c.execute('PRAGMA integrity_check').fetchall()!=[('ok',)] or c.execute('PRAGMA foreign_key_check').fetchone():
+    if [tuple(r) for r in c.execute('PRAGMA integrity_check')]!=[('ok',)] or c.execute('PRAGMA foreign_key_check').fetchone():
         raise ValueError('database integrity failure')
     changed={r['segment_id'] for r in changes}
     for item in missing:
