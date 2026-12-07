@@ -22,6 +22,14 @@ class AppReferenceTests(unittest.TestCase):
     def test_no_older_fallback(self,ref):
         ref.return_value={"samples":[],"reason":"no_yesterday_observations"}
         self.assertEqual(target_reference(None,self.index,"s",2,"p",self.now)["status"],"no_reference")
+    @patch("app_reference.reference")
+    def test_full_day_origin_includes_elapsed_times(self,ref):
+        samples=[{"reference_at":"2026-12-07T06:00:00"},{"reference_at":"2026-12-07T10:00:00"}]
+        ref.return_value={"samples":samples}
+        idx={"s":("d",{1:"origin"})}
+        self.assertEqual(target_reference(None,idx,"s",1,"origin",self.now,full_day=True)["samples"],samples)
+        self.assertEqual(target_reference(None,idx,"s",1,"origin",self.now)["samples"],samples[1:])
+        with self.assertRaises(ValueError):target_reference(None,self.index,"s",2,"p",self.now,full_day=True)
     def test_live_priority(self):
         live={"status":"predicted","arrivals":[{"arrival_epoch":123}]}
         self.assertEqual(select(live,{"samples":[1]}),{"mode":"realtime","live":live,"historical_reference":None})
