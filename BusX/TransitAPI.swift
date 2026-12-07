@@ -158,6 +158,7 @@ struct TransitAPI {
         let buses: [Vehicle]?
         // Reference times never become Vehicle or ETA instances.
         var historicalReference: [Date]? = nil
+        var arrivalStatus: String? = nil
     }
     struct ETA: Decodable {
         let travelTime: Int?
@@ -186,6 +187,8 @@ struct TransitAPI {
         let realData: Bool
         let buses: [Vehicle]
         let note: String?
+        var historicalReference: [Date]? = nil
+        var targetStationID: String? = nil
         func predictedSeconds(at now: Date) -> [Int] {
             guard realData else { return [] }
             return buses.compactMap { $0.eta?.secondsRemaining(at: now) }.sorted()
@@ -421,7 +424,7 @@ extension TransitAPI {
         let publication: String
         let samples: [HistoricalSample]
 
-        func validated(id: String, stop: Station, now: Date) -> [Date]? {
+        func validated(id: String, stop: Station, now: Date, fullDay: Bool = false) -> [Date]? {
             guard segment_id == id, station_id == stop.sId, position == stop.order,
                   status == "candidate_only", !is_realtime, publication == "disabled",
                   !samples.isEmpty, samples.count <= 1500,
@@ -444,7 +447,7 @@ extension TransitAPI {
             stamp.isLenient = false
             var result: [Date] = []
             for sample in samples {
-                guard ["1", "2"].contains(sample.event_type),
+                guard sample.event_type == (stop.order == 1 ? "2" : "1"),
                       let observed = stamp.date(from: sample.observed_at),
                       let reference = stamp.date(from: sample.reference_at),
                       stamp.string(from: observed) == sample.observed_at,
@@ -453,7 +456,7 @@ extension TransitAPI {
                       day.string(from: reference) == date,
                       calendar.date(byAdding: .day, value: 1, to: observed) == reference
                 else { return nil }
-                if reference >= now { result.append(reference) }
+                if fullDay || reference >= now { result.append(reference) }
             }
             let unique = Array(Set(result)).sorted()
             return unique.isEmpty ? nil : unique
@@ -611,6 +614,44 @@ extension TransitAPI {
         Line(lineId: id, name: "", direction: nil, startSn: nil, endSn: nil,
              firstTime: nil, lastTime: nil, price: nil, stationsNum: nil)
     }
+    // The detail page uses the same exact-target adapter as the station board.
+    func boardingReference(lineID: String, stop: Station) async throws -> Realtime {
+        if !fusionMode { return try await realtime(lineID: lineID, stop: stop) }
+        let result = try await fusionRefresh([(lineID,stop)], includeReference: true)
+        guard let row = result.lines.first else { throw Failure.realtimeUnavailable }
+        return Realtime(line: row.line, targetOrder: stop.order,
+                        realData: row.arrivalStatus == "predicted", buses: row.buses ?? [],
+                        note: row.arrivalStatus, historicalReference: row.historicalReference,
+                        targetStationID: stop.sId)
+    }
+
+    // Full-day observations at the exact origin, not a schedule or live ETA.
+    func originReference(lineID: String, name: String, origin: Station, destination: String,
+                         at now: Date = Date()) async throws -> DepartureReference? {
+        if !fusionMode {
+            return try await departureReference(lineID: lineID, name: name, origin: origin.sn,
+                                                destination: destination, at: now)
+        }
+        try checkTarget(lineID, origin)
+        guard origin.order == 1 else { throw Failure.invalidStop }
+        let response: FusionItems<HistoricalReference> = try await get("v1/app/arrivals/batch",
+            ["scope":"origin_day"], repeated: [URLQueryItem(name: "target", value: "\(lineID),1,\(origin.sId)")])
+        guard response.items.count == 1, let row = response.items.first,
+              row.segment_id == lineID, row.position == 1, row.station_id == origin.sId
+        else { throw Failure.mismatchedLine }
+        guard let dates = row.validated(id: lineID, stop: origin, now: now, fullDay: true)
+        else { return nil }
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.calendar = Calendar(identifier: .gregorian)
+        clock.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        clock.dateFormat = "HH:mm"
+        return DepartureReference(line_id: lineID, name: name, origin: origin.sn,
+            destination: destination, service_date: row.date, day_type: "yesterday",
+            sample_dates: [row.source_date], departures: Array(Set(dates.map { clock.string(from: $0) })).sorted(),
+            source: "shaoxing_yesterday_observations")
+    }
+
     private func fusionRealtime(_ id: String, stop: Station) async throws -> Realtime {
         try checkTarget(id, stop)
         let r: FusionArrival = try await get("v1/segments/" + id + "/arrivals",
@@ -647,9 +688,10 @@ extension TransitAPI {
                item.arrivals?.isEmpty != false {
                 reference = item.historical_reference?.validated(id: pair.lineID, stop: pair.stop, now: Date())
             } else { reference = nil }
-            if buses != nil || reference != nil {
+            let knownUnavailable = includeReference && ["not_verified", "unavailable", "refresh_pending"].contains(item.status)
+            if buses != nil || reference != nil || knownUnavailable {
                 lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: buses ?? [],
-                                          historicalReference: reference))
+                                          historicalReference: reference, arrivalStatus: item.status))
             }
         }
         return RefreshResponse(lines: lines)
