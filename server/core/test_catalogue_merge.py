@@ -1,7 +1,7 @@
 import json
 import sqlite3
 import unittest
-from catalogue_merge import apply_repairs
+from catalogue_merge import apply_repairs,safe_replay,sequence
 
 SCHEMA="""
 CREATE TABLE busx_lines(id TEXT PRIMARY KEY,official_id TEXT,name TEXT);
@@ -55,4 +55,27 @@ class MergeTests(unittest.TestCase):
         self.dst.execute("CREATE TABLE busx_official_current(segment_id TEXT)")
         self.dst.execute("INSERT INTO busx_official_current VALUES(?)",(SID,))
         self.assertEqual(self.run_merge(),([],{"official_revision":1}))
+    def test_conflicting_repair_rolls_back_safe_repair_survives(self):
+        self.old()
+        other="2026other"
+        self.src.execute("INSERT INTO busx_segments VALUES(?,'other','L','C','D','static_candidate','{}')",(other,))
+        self.dst.execute("INSERT INTO busx_segments VALUES(?,'other','L','D','C','candidate','{}')",(other,))
+        self.src.executemany("INSERT INTO busx_route_stops VALUES(?,?,?,?,'official','static_candidate')",[(other,1,"a","1"),(other,2,"b","2")])
+        first=M["directions"][0]
+        second={"direction_id":"safe","status":"unique_candidate","matches":[dict(first["matches"][0],segment_id=other)]}
+        candidate={"directions":[first,second]}
+        existing={"direction_id":"existing","status":"unique_candidate","matches":[{"segment_id":"old","positions":[]}]}
+        before={"directions":[existing]}
+        def review():
+            rows=[] if sequence(self.dst,SID) else [existing]
+            if sequence(self.dst,SID):rows.append(first)
+            if sequence(self.dst,other):rows.append(second)
+            return {"directions":rows}
+        changes,skips,conflicts,after=safe_replay(self.dst,self.src,candidate,before,review)
+        self.assertEqual([r["segment_id"] for r in changes],[other])
+        self.assertEqual(skips,{"mapping_conflict":1})
+        self.assertEqual(conflicts[0]["affected_existing"],["existing"])
+        self.assertEqual(sequence(self.dst,SID),[])
+        self.assertEqual(self.dst.execute("SELECT start_name,end_name FROM busx_segments WHERE id=?",(SID,)).fetchone(),("B","A"))
+        self.assertEqual([r["direction_id"] for r in after["directions"]],["existing","safe"])
 if __name__=="__main__":unittest.main()
