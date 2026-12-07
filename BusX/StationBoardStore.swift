@@ -240,12 +240,15 @@ final class StationBoardStore: ObservableObject {
     }
 
     private func setRows(_ values: [StationBoardEntry]) {
-        let targets = Dictionary(uniqueKeysWithValues: values.compactMap { entry in
-            entry.target.map { (entry.lineID, $0.id) }
-        })
-        let oldTargets = Dictionary(uniqueKeysWithValues: rows.compactMap { entry in
-            entry.target.map { (entry.lineID, $0.id) }
-        })
+        // Cache may contain old duplicate rows. Never trap or retain ambiguous targets.
+        func identities(_ entries: [StationBoardEntry]) -> [String: String] {
+            Dictionary(grouping: entries, by: { $0.lineID }).compactMapValues { group in
+                guard group.count == 1 else { return nil }
+                return group.first?.target?.id
+            }
+        }
+        let targets = identities(values)
+        let oldTargets = identities(rows)
         snapshots = snapshots.filter { key, value in
             targets[key] == value.stationID + ":" + String(value.order)
         }

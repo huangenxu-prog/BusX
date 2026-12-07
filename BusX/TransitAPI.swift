@@ -316,7 +316,8 @@ struct TransitAPI {
         return result
     }
 
-    func refresh(pairs: [(lineID: String, stop: Station)], includeReference: Bool = false) async throws -> RefreshResponse {
+    // Production always uses the combined contract. Direct live-only access must be explicit.
+    func refresh(pairs: [(lineID: String, stop: Station)], includeReference: Bool = true) async throws -> RefreshResponse {
         if fusionMode { return try await fusionRefresh(pairs, includeReference: includeReference) }
         guard !pairs.isEmpty, pairs.count <= 10, pairs.allSatisfy({ pair in
             !pair.lineID.isEmpty && !pair.stop.sId.isEmpty && pair.stop.order > 0 &&

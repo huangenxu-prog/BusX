@@ -60,7 +60,10 @@ class AppHttpTests(unittest.TestCase):
         r=self.get(path)[1]["items"][0]
         self.assertEqual(r["reference_mode"],"realtime")
     def test_target_changed_and_mismatch(self):
-        self.assertIsNone(combined([KEY],[H],[live("target_changed")])[0]["historical_reference"])
+        changed=combined([KEY],[H],[live("target_changed")])[0]
+        self.assertIsNone(changed["historical_reference"])
+        self.assertEqual(changed["reference_mode"],"error")
+        self.assertEqual(combined([KEY],[H],[live("unexpected")])[0]["status"],"source_error")
         with self.assertRaises(ValueError):combined([KEY],[H],[dict(live("not_verified"),station_id="other")])
     def test_origin_day_no_live_request(self):
         self.live=[]
@@ -96,6 +99,10 @@ class AppHttpTests(unittest.TestCase):
         self.cat.fail=True
         r=self.get(path)[1]["items"][0]
         self.assertEqual((r["reference_mode"],r["status"]),("error","source_error"))
+    def test_empty_sources_are_not_errors(self):
+        self.cat.references=lambda keys,now,full_day=False:("run",[dict(H,samples=[])])
+        r=self.get("/v1/app/arrivals/batch"+self.target)[1]["items"][0]
+        self.assertEqual((r["reference_mode"],r["history_status"],r["live_source_status"]),("unavailable","ok","ok"))
     def test_live_identity_mismatch_not_fallback(self):
         self.live=[dict(live("not_verified"),station_id="2026other")]
         self.assertEqual(self.get("/v1/app/arrivals/batch"+self.target)[0],503)

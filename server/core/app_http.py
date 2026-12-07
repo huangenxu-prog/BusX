@@ -104,7 +104,12 @@ def combined(keys,historical,live):
         if any((x.get("segment_id"),x.get("position"),x.get("station_id"))!=k for x in (h,r)):
             raise ValueError("batch identity mismatch")
         item=select(r,h)
-        out.append(dict(r,**{"reference_mode":item["mode"],"historical_reference":item["historical_reference"]}))
+        status=r.get("status")
+        if status not in ("predicted","no_prediction","empty","not_verified","unavailable","refresh_pending"):
+            out.append(dict(r,status="target_changed" if status=="target_changed" else "source_error",
+                            reference_mode="error",historical_reference=None))
+        else:
+            out.append(dict(r,reference_mode=item["mode"],historical_reference=item["historical_reference"]))
     return out
 
 def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
@@ -143,8 +148,8 @@ def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
                     try:
                         if live is None:raise OSError("live adapter unavailable")
                         upstream=live(keys)
-                        if len(upstream)!=len(keys) or any(
-                            (r.get("segment_id"),r.get("position"),r.get("station_id"))!=k
+                        if not isinstance(upstream,list) or len(upstream)!=len(keys) or any(
+                            not isinstance(r,dict) or (r.get("segment_id"),r.get("position"),r.get("station_id"))!=k
                             for r,k in zip(upstream,keys)):raise ValueError("live target mismatch")
                     except (OSError,http.client.HTTPException):
                         live_failed=True

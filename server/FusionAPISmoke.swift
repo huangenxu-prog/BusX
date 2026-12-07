@@ -143,7 +143,7 @@ struct FusionAPISmoke {
             _ = try await api.realtime(lineID:"202610",stop:wrong)
             fatalError("wrong station accepted")
         } catch TransitAPI.Failure.realtimeUnavailable {}
-        let batch = try await api.refresh(pairs:[("202610",stop),("202611",stop)])
+        let batch = try await api.refresh(pairs:[("202610",stop),("202611",stop)], includeReference:false)
         precondition(batch.lines.map { $0.line.lineId } == ["202610"])
         let combined = try await api.refresh(pairs:[("202610",stop),("202611",stop),("202612",stop),("202613",stop)], includeReference:true)
         let live = combined.lines.first(where: { $0.line.lineId == "202610" })
