@@ -57,11 +57,11 @@ class Catalogue:
                 result=(path,run,target_index(m),m["counts"],m["matched_stop_occurrences"])
             self.cached=(key,*result)
             return result
-    def references(self,keys,now):
+    def references(self,keys,now,full_day=False):
         path,run,index,counts,stops=self.snapshot()
         with closing(read_only(path)) as c:
             c.execute("BEGIN")
-            return run,[target_reference(c,index,*k,now) for k in keys]
+            return run,[target_reference(c,index,*k,now,full_day=full_day) for k in keys]
 
 def fetch_live(port,keys):
     # Fixed loopback endpoint; no redirect or direct provider request.
@@ -108,8 +108,16 @@ def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
                     return
                 if u.path not in ("/v1/app/references/batch","/v1/app/arrivals/batch"):
                     self.reply(404,{"status":"unknown_endpoint"});return
+                scope=q.pop("scope",None)
+                if scope is not None and (u.path!="/v1/app/arrivals/batch" or scope!=["origin_day"]):
+                    self.reply(400,{"status":"invalid_scope"});return
                 try:keys=targets(q)
                 except ValueError:self.reply(400,{"status":"invalid_target"});return
+                if scope is not None:
+                    if any(k[1]!=1 for k in keys):
+                        self.reply(400,{"status":"origin_only"});return
+                    run,items=catalogue.references(keys,clock(),full_day=True)
+                    self.reply(200,{"run_id":run,"publication":"disabled","items":items});return
                 if u.path.endswith("/arrivals/batch"):
                     if live is None:self.reply(503,{"status":"live_adapter_disabled"});return
                     # Never synthesize a live failure into an eligible historical result.
