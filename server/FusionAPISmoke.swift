@@ -65,7 +65,7 @@ final class FusionFixtureProtocol: URLProtocol, @unchecked Sendable {
                     "station_id": id == "202612" ? "2026102" : "2026101",
                     "date": day.string(from: reference), "source_date": day.string(from: observed),
                     "status": "candidate_only", "is_realtime": false, "publication": "disabled",
-                    "samples": [["reference_at": stamp.string(from: reference), "observed_at": stamp.string(from: observed), "event_type": "1"]]
+                    "samples": [["reference_at": stamp.string(from: reference), "observed_at": stamp.string(from: observed), "event_type": "2"]]
                 ]
                 var item: [String: Any] = ["segment_id": id, "position": 1, "station_id": "2026101",
                     "status": id == "202613" ? "target_changed" : "not_verified",
@@ -76,7 +76,11 @@ final class FusionFixtureProtocol: URLProtocol, @unchecked Sendable {
                 }
                 return item
             }
-            data = String(decoding: try! JSONSerialization.data(withJSONObject: ["items":items]), as: UTF8.self)
+            let output: [[String: Any]]
+            if value("scope") == "origin_day" {
+                output = items.map { $0["historical_reference"] as! [String: Any] }
+            } else { output = items }
+            data = String(decoding: try! JSONSerialization.data(withJSONObject: ["items":output]), as: UTF8.self)
         case "/v1/arrivals/batch":
             precondition(q.filter { $0.name == "target" }.map { $0.value ?? "" } ==
                 ["202610,1,2026101","202611,1,2026101"])
@@ -140,7 +144,15 @@ struct FusionAPISmoke {
             let history = combined.lines.first(where: { $0.line.lineId == "202611" })
             precondition(history?.buses?.isEmpty == true && history?.historicalReference?.count == 1)
         }
-        precondition(!combined.lines.contains { ["202612","202613"].contains($0.line.lineId) })
+        precondition(combined.lines.first(where: { $0.line.lineId == "202612" })?.historicalReference == nil)
+        precondition(!combined.lines.contains { $0.line.lineId == "202613" })
+        let boarding = try await api.boardingReference(lineID:"202611",stop:stop)
+        precondition(!boarding.realData && boarding.buses.isEmpty && boarding.targetStationID == stop.sId)
+        let origin = try await api.originReference(lineID:"202611",name:"8路",origin:stop,destination:"乙")
+        if shanghai.isDate(Date(), inSameDayAs: Date().addingTimeInterval(120)) {
+            precondition(boarding.historicalReference?.count == 1)
+            precondition(origin?.departures.count == 1 && origin?.source == "shaoxing_yesterday_observations")
+        }
         let platform = try await api.stopDetail(physicalID:"2026101",namesakeID:nil)
         precondition(platform.stations.first?.lines?.first?.catalogId == "line:20261")
         let nearby = try await api.nearby(latitude:29.9,longitude:120.6)
