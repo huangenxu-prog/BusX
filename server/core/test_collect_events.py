@@ -107,5 +107,45 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT id FROM events").fetchall(),[("99",)])
         self.assertEqual(self.db.execute("SELECT count(*) FROM main.events").fetchone()[0],2)
 
+    def test_boundary_overlap_continues_and_keeps_evidence(self):
+        self.run_sweep(2)
+        self.pages[3]=[event(98,"2026-12-05 20:01:00"),event(97,"2026-12-05 19:59:00")]
+        calls=[]
+        def fetch(page):
+            calls.append(page)
+            return self.pages[page]
+        out=sweep(self.db,fetch,"2026-12-04",sleep=lambda _:None,max_pages=1)
+        self.assertEqual(calls,[1,2,3,3])
+        self.assertEqual(out["page"],3)
+        self.assertEqual(out["boundary_anomalies"],1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0],4)
+        self.pages[8]=[event(93,"2026-12-03 11:00:00")]
+        result=self.run_sweep()
+        self.assertEqual(result["boundary_anomalies"],1)
+        self.assertEqual(result["coverage"],"unverified")
+        self.assertEqual(self.run_sweep(1)["status"],"checkpointed")
+
+    def test_boundary_retry_recovers_without_full_restart(self):
+        self.run_sweep(2)
+        calls=[]
+        def fetch(page):
+            calls.append(page)
+            if page==3 and calls.count(3)==1:return [event(88,"2026-12-06 08:00:00")]
+            return self.pages[page]
+        out=sweep(self.db,fetch,"2026-12-04",sleep=lambda _:None,max_pages=1)
+        self.assertEqual(calls,[1,2,3,3])
+        self.assertEqual(out["page"],3)
+        self.assertEqual(out["boundary_anomalies"],1)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM events WHERE id='88'").fetchone()[0],1)
+
+    def test_persistent_reversal_retains_checkpoint_and_data(self):
+        self.run_sweep(2)
+        self.pages[3]=[event(88,"2026-12-06 08:00:00")]
+        with self.assertRaisesRegex(RuntimeError,"boundary reversed"):
+            self.run_sweep()
+        self.assertEqual(load(self.db,"active")["page"],2)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM events WHERE id='88'").fetchone()[0],1)
+        self.assertIsNone(load(self.db,"last_sweep"))
+
 if __name__ == "__main__":
     unittest.main()
