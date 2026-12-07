@@ -89,6 +89,14 @@ jobs:
           python3 -c 'import json; d=json.load(open("/tmp/busx-health.json")); assert d["status"]=="ok" and d["live_enabled"] and d["arrival_enabled"] and d["route_coverage"]>0'
           curl --fail --silent --show-error --max-time 25 --get --data-urlencode 'target=202617300258,1,202655211122110506884000' "${endpoint%/}/v1/app/arrivals/batch" > /tmp/busx-arrivals.json
           python3 -c 'import json; d=json.load(open("/tmp/busx-arrivals.json")); r=d["items"][0]; assert len(d["items"])==1 and (r["segment_id"],r["position"],r["station_id"])==("202617300258",1,"202655211122110506884000") and r["reference_mode"] in ("realtime","historical_candidate","pending","unavailable") and r["status"]!="target_changed"; print("PUBLIC_FUSION_GATEWAY_OK")'
+      - name: Verify deployed full-day origin reference
+        if: github.ref_name == 'rebuild/clean-architecture'
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint=$(/usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' BusX/SampleEndpoint.plist)
+          curl --fail --silent --show-error --max-time 25 --get --data-urlencode 'scope=origin_day' --data-urlencode 'target=202617300258,1,202655211122110506884000' "${endpoint%/}/v1/app/arrivals/batch" > /tmp/busx-origin.json
+          python3 -c 'import json; d=json.load(open("/tmp/busx-origin.json")); r=d["items"][0]; assert len(d["items"])==1 and (r["segment_id"],r["position"],r["station_id"])==("202617300258",1,"202655211122110506884000") and r["status"] in ("candidate_only","no_reference") and r["is_realtime"] is False; print("PUBLIC_ORIGIN_REFERENCE_OK")'
       - name: Generate project
         run: xcodegen generate
       - name: Compile for iPhone
