@@ -889,11 +889,19 @@ private struct DetailPage: View {
         let minutes: Int
         let remainingStops: Int?
         let distance: Double?
+        var historical: Bool = false
     }
     private var arrivals: [Arrival] {
-        guard let realtime, realtime.realData, let observed,
+        guard let realtime, let observed,
               now.timeIntervalSince(observed) <= 90, let stop,
-              realtime.targetOrder == stop.order, realtime.line?.lineId == direction?.id else { return [] }
+              realtime.targetOrder == stop.order, realtime.line?.lineId == direction?.id,
+              realtime.targetStationID == nil || realtime.targetStationID == stop.sId else { return [] }
+        if !realtime.realData {
+            return (realtime.historicalReference ?? []).filter { $0 >= now }.sorted().map {
+                Arrival(minutes: Int(ceil($0.timeIntervalSince(now) / 60)), remainingStops: nil,
+                        distance: nil, historical: true)
+            }
+        }
         return realtime.buses.compactMap { bus -> Arrival? in
             guard let eta = bus.eta else { return nil }
             let seconds: Double
@@ -955,9 +963,9 @@ private struct DetailPage: View {
                             }
                         }
                         HStack(spacing: 14) {
-                            arrivalColumn("下一辆", value: arrivals.first, primary: true)
+                            arrivalColumn(arrivals.first?.historical == true ? "下趟参考" : "下一辆", value: arrivals.first, primary: true)
                             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 64)
-                            arrivalColumn("再下一辆", value: arrivals.dropFirst().first, primary: false)
+                            arrivalColumn(arrivals.first?.historical == true ? "再下趟参考" : "再下一辆", value: arrivals.dropFirst().first, primary: false)
                         }.padding(18)
                             .background(LinearGradient(colors: [ShaoxingTheme.green, ShaoxingTheme.green.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
                         Surface {
@@ -972,7 +980,7 @@ private struct DetailPage: View {
                         Surface {
                             VStack(alignment: .leading, spacing: 10) {
                                 HStack {
-                                    Label("近期发车时间参考", systemImage: "calendar").font(.system(size: 19, weight: .bold))
+                                    Label(schedule?.source == "shaoxing_yesterday_observations" ? "昨日发车时间参考" : "近期发车时间参考", systemImage: "calendar").font(.system(size: 19, weight: .bold))
                                     Spacer(minLength: 0)
                                 }
                                 Divider()
@@ -1109,7 +1117,7 @@ private struct DetailPage: View {
         .task(id: "\(scenePhase)-\(direction?.id ?? "")-\(direction?.stations.first?.sn ?? "")-\(direction?.destination ?? "")-\(nonce)") {
             schedule = nil
             guard scenePhase == .active, let d = direction, let route,
-                  let origin = d.stations.first?.sn, let api = try? live.api() else { return }
+                  let origin = d.stations.first, let api = try? live.api() else { return }
             do {
                 let result = try await api.departureReference(lineID: d.id, name: route.originalName ?? route.name,
                                                              origin: origin, destination: d.destination)
@@ -1142,6 +1150,7 @@ private struct DetailPage: View {
                 if value != nil { Text("分钟").font(.system(size: 17, weight: .semibold)) }
             }.foregroundStyle(primary ? ShaoxingTheme.gold : .white)
             Text(value.map { item in
+                if item.historical { return "昨日参考" }
                 if let count = item.remainingStops { return "还有 \(count) 站" }
                 return "预计到站"
             } ?? (stop == nil ? "请选择站点" : updateStatus))
@@ -1165,7 +1174,7 @@ private struct DetailPage: View {
     private func poll() async {
         guard scenePhase == .active, let d = direction else { return }
         now = Date()
-        if realtime?.line?.lineId != d.id || realtime?.targetOrder != stop?.order { positions = []; positionObserved = nil; realtime = nil; observed = nil }
+        positions = []; positionObserved = nil; realtime = nil; observed = nil
         updateStatus = "正在更新"
         let target = stop
         while !Task.isCancelled {
@@ -1181,7 +1190,7 @@ private struct DetailPage: View {
                     let rt = try await live.refreshDirection(lineID: d.id, station: target)
                     try Task.checkCancellation()
                     realtime = rt; observed = Date(); now = Date()
-                    updateStatus = "勿晓得"
+                    updateStatus = rt.note == "refresh_pending" ? "正在更新" : "暂无到站参考"
                 } catch {
                     if Task.isCancelled { return }
                     realtime = nil; observed = nil; updateStatus = "更新失败"
