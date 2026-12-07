@@ -5,8 +5,8 @@
     <key>endpoint</key>
     <string>https://8.153.96.190/transit/</string>
     <key>fusion_endpoint</key>
-    <string></string>
+    <string>https://8.153.96.190/busx/</string>
     <key>purpose</key>
-    <string>Operator-hosted Chelaile-only service. No official or fusion data requests.</string>
+    <string>Operator-hosted BusX fusion catalogue and live predictions; yesterday reference remains explicitly labelled.</string>
 </dict>
 </plist>
