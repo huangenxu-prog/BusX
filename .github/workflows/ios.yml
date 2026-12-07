@@ -1,7 +1,7 @@
 name: iOS Build
 on:
   push:
-    branches: [main, integration/shaoxing-data]
+    branches: [main, integration/shaoxing-data, rebuild/clean-architecture]
   workflow_dispatch:
     inputs:
       package_ipa:
@@ -13,6 +13,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: ${{ github.ref_name != 'rebuild/clean-architecture' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[compile-only]') }}
     runs-on: macos-26
     timeout-minutes: 25
     steps:
