@@ -87,6 +87,7 @@ final class StationBoardStore: ObservableObject {
     private struct Snapshot {
         let time: Date
         let buses: [TransitAPI.Vehicle]
+        let historicalReference: [Date]?
     }
     @Published private(set) var routes: [BusRoute] = []
     @Published private(set) var stationTitle = "正在定位"
@@ -261,12 +262,15 @@ final class StationBoardStore: ObservableObject {
                     let remaining = Double(seconds) - max(0, now.timeIntervalSince(snapshot.time))
                     return remaining >= 0 ? Int(ceil(remaining)) : nil
                 }.sorted()
+                let references = fresh ? (snapshot?.historicalReference ?? []).filter { $0 >= now }.map { Int(ceil($0.timeIntervalSince(now))) }.sorted() : []
+                let useReference = estimates.isEmpty && !references.isEmpty
+                let values = useReference ? references : estimates
                 func minutes(_ index: Int) -> Int? {
-                    estimates.indices.contains(index) ? Int(ceil(Double(estimates[index]) / 60)) : nil
+                    values.indices.contains(index) ? Int(ceil(Double(values[index]) / 60)) : nil
                 }
                 let message = entry.target == nil ? "缺少站台编号" :
                     failures.contains(entry.lineID) ? "更新失败" :
-                    !fresh ? "等待实时数据" : estimates.isEmpty ? "暂无到站预测" : "预计到站"
+                    !fresh ? "等待实时数据" : useReference ? "昨日参考" : estimates.isEmpty ? "暂无到站预测" : "预计到站"
                 return Direction(id: entry.lineID, destination: entry.destination, first: entry.first,
                     last: entry.last, fare: entry.fare, station: entry.station, stationID: entry.stationID,
                     stationOrder: entry.order, distance: nil, arrival: minutes(0), next: minutes(1),
@@ -285,12 +289,12 @@ final class StationBoardStore: ObservableObject {
             guard !Task.isCancelled, token == id else { return }
             let batch = Array(pairs[start..<min(start + 5, pairs.count)])
             do {
-                let result = try await api.refresh(pairs: batch)
+                let result = try await api.refresh(pairs: batch, includeReference: true)
                 try Task.checkCancellation()
                 guard token == id else { return }
                 for pair in batch {
                     if let line = result.lines.first(where: { $0.line.lineId == pair.lineID }) {
-                        snapshots[pair.lineID] = Snapshot(time: Date(), buses: line.buses ?? [])
+                        snapshots[pair.lineID] = Snapshot(time: Date(), buses: line.buses ?? [], historicalReference: line.historicalReference)
                         failures.remove(pair.lineID)
                     } else {
                         snapshots.removeValue(forKey: pair.lineID); failures.insert(pair.lineID)
@@ -372,7 +376,7 @@ final class StationBoardStore: ObservableObject {
             while !Task.isCancelled && token == id {
                 await refresh(api, id: id)
                 guard token == id, !Task.isCancelled else { return }
-                status = failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" :
+                status = routes.contains(where: { $0.directions.contains(where: { $0.arrivalStatus == "昨日参考" }) }) ? "本站 \(routes.count) 条线路 · 含昨日参考" : failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" :
                     (fusionMode ? "本站 \(routes.count) 条线路 · 部分实时数据不可用" : "本站 \(routes.count) 条线路 · 部分更新失败")
                 for _ in 0..<4 {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
