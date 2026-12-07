@@ -20,7 +20,7 @@ jobs:
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Extract and verify original homepage assets
-        if: github.ref_name == 'integration/shaoxing-data'
+        if: github.ref_name == 'integration/shaoxing-data' || github.ref_name == 'rebuild/clean-architecture'
         shell: bash
         run: |
           set -euo pipefail
@@ -45,7 +45,7 @@ jobs:
           fi
           sips -g pixelWidth -g pixelHeight -g hasAlpha "$icon"
       - name: Test data decoding and directional stop matching
-        if: github.ref_name == 'integration/shaoxing-data'
+        if: github.ref_name == 'integration/shaoxing-data' || github.ref_name == 'rebuild/clean-architecture'
         shell: bash
         run: |
           set -euo pipefail
@@ -55,7 +55,7 @@ jobs:
           swiftc -parse-as-library BusX/TransitAPI.swift BusX/TransitStaticCache.swift BusX/LiveSampleStore.swift BusX/StationBoardStore.swift /tmp/BusXModels.swift server/LocationSmoke.swift -o /tmp/busx-location-test
           /tmp/busx-location-test
       - name: Test BusX fusion adapter
-        if: github.ref_name == 'integration/shaoxing-data'
+        if: github.ref_name == 'integration/shaoxing-data' || github.ref_name == 'rebuild/clean-architecture'
         shell: bash
         run: |
           set -euo pipefail
@@ -77,6 +77,17 @@ jobs:
           test -z "$(/usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' BusX/SampleEndpoint.plist)"
           curl --fail --silent --show-error --max-time 20 --get --data-urlencode 'city_id=044' --data-urlencode 'keyword=D1001' "${endpoint%/}/v1/search" > /tmp/busx-public-search.json
           python3 -c 'import json; d=json.load(open("/tmp/busx-public-search.json")); assert isinstance(d.get("lines"),list) and d["lines"]; print("Self-hosted search verified")'
+      - name: Verify production fusion gateway
+        if: github.ref_name == 'rebuild/clean-architecture'
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint=$(/usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' BusX/SampleEndpoint.plist)
+          test "$endpoint" = "https://8.153.96.190/busx/"
+          curl --fail --silent --show-error --max-time 25 "${endpoint%/}/v1/health" > /tmp/busx-health.json
+          python3 -c 'import json; d=json.load(open("/tmp/busx-health.json")); assert d["status"]=="ok" and d["live_enabled"] and d["arrival_enabled"] and d["route_coverage"]>0'
+          curl --fail --silent --show-error --max-time 25 --get --data-urlencode 'target=202617300258,1,202655211122110506884000' "${endpoint%/}/v1/app/arrivals/batch" > /tmp/busx-arrivals.json
+          python3 -c 'import json; d=json.load(open("/tmp/busx-arrivals.json")); r=d["items"][0]; assert len(d["items"])==1 and (r["segment_id"],r["position"],r["station_id"])==("202617300258",1,"202655211122110506884000") and r["reference_mode"] in ("realtime","historical_candidate","pending","unavailable") and r["status"]!="target_changed"; print("PUBLIC_FUSION_GATEWAY_OK")'
       - name: Generate project
         run: xcodegen generate
       - name: Compile for iPhone
@@ -84,7 +95,7 @@ jobs:
           set -o pipefail
           xcodebuild -project BusX.xcodeproj -scheme BusX -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO COMPRESS_PNG_FILES=NO build | tee build.log
       - name: Preserve original PNG resources before packaging
-        if: github.ref_name == 'integration/shaoxing-data'
+        if: github.ref_name == 'integration/shaoxing-data' || github.ref_name == 'rebuild/clean-architecture'
         run: |
           set -euo pipefail
           app=build/Build/Products/Release-iphoneos/BusX.app
@@ -99,7 +110,7 @@ jobs:
             echo "Verified original bytes: $name.png"
           done
       - name: Verify bundled sample configuration
-        if: github.ref_name == 'integration/shaoxing-data'
+        if: github.ref_name == 'integration/shaoxing-data' || github.ref_name == 'rebuild/clean-architecture'
         run: |
           test -f build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
           for name in HomeHeaderScene HomeTitle HomeWater Route60 Route101 RouteD1001 Route61 Route63; do
@@ -109,7 +120,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
           cmp BusX/SampleEndpoint.plist build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist || python3 -c 'import plistlib; a="BusX/SampleEndpoint.plist"; b="build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist"; assert plistlib.load(open(a,"rb"))==plistlib.load(open(b,"rb"))'
           /usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' build/Build/Products/Release-iphoneos/BusX.app/SampleEndpoint.plist
-          echo 'Verified bundled self-hosted Chelaile-only configuration'
+          echo 'Verified bundled self-hosted configuration and exact homepage resources'
       - name: Package unsigned IPA
         if: ${{ (github.event_name == 'push' && !contains(github.event.head_commit.message, '[compile-only]')) || (github.event_name == 'workflow_dispatch' && inputs.package_ipa) }}
         run: |
