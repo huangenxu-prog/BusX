@@ -196,11 +196,8 @@ struct RouteCardView: View {
         return "票价：" + value.replacingOccurrences(of: "元", with: "块")
     }
     private var status: String {
-        if !route.referenceMinutes.isEmpty { return "估计到站" }
-        if let m = route.arrival { return TransitAPI.realtimeArrivalLabel(minutes: m) }
-        if route.arrivalStatus == "暂无到站预测" { return "勿晓得" }
-        if route.arrivalStatus == "更新失败" { return "哎呀，出问题哉" }
-        return route.arrivalStatus
+        TransitAPI.arrivalLabel(minutes: route.arrival ?? route.referenceMinutes.first,
+                                historical: route.arrival == nil && !route.referenceMinutes.isEmpty)
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

@@ -163,8 +163,9 @@ struct TransitAPI {
     }
     // Historical observations are server-projected absolute times, never live vehicle ETAs.
     // Deduplicate by projected clock minute; discard elapsed or out-of-range timestamps.
-    static func realtimeArrivalLabel(minutes: Int) -> String {
-        minutes <= 10 ? "马上进站" : "预计到站"
+    static func arrivalLabel(minutes: Int?, historical: Bool) -> String {
+        guard let minutes, minutes >= 0 else { return "勿晓得" }
+        return !historical && minutes <= 10 ? "马上进站" : "预估到站"
     }
 
     static func referenceMinutes(_ values: [Date], at now: Date) -> [Int] {

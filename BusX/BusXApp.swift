@@ -965,9 +965,9 @@ private struct DetailPage: View {
                             }
                         }
                         HStack(spacing: 14) {
-                            arrivalColumn(arrivals.first?.historical == true ? "估计到站" : "下一辆", value: arrivals.first, primary: true)
+                            arrivalColumn(TransitAPI.arrivalLabel(minutes: arrivals.first?.minutes, historical: arrivals.first?.historical ?? false), value: arrivals.first, primary: true)
                             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 64)
-                            arrivalColumn("再下一辆", value: arrivals.dropFirst().first, primary: false)
+                            arrivalColumn("下一趟", value: arrivals.dropFirst().first, primary: false)
                         }.padding(18)
                             .background(LinearGradient(colors: [ShaoxingTheme.green, ShaoxingTheme.green.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
                         Surface {
@@ -1171,12 +1171,8 @@ private struct DetailPage: View {
                 Text(value?.minutes.map { String($0) } ?? "—").font(.system(size: primary ? 43 : 36, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 if value?.minutes != nil { Text("分钟").font(.system(size: 17, weight: .semibold)) }
             }.foregroundStyle(primary ? ShaoxingTheme.gold : .white)
-            Text(value.map { item in
-                if item.historical { return "非实时到站" }
-                if let count = item.remainingStops { return "还有 \(count) 站" }
-                return "预计到站"
-            } ?? (stop == nil ? "请选择站点" : updateStatus))
-                .font(.system(size: 12)).foregroundStyle(.white.opacity(0.85))
+            // Preserve the approved card height without extra arrival-status labels.
+            Text(" ").font(.system(size: 12)).accessibilityHidden(true)
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
     private func serviceMetric(_ title: String, value: String, icon: String) -> some View {
