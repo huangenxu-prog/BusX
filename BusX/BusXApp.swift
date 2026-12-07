@@ -887,7 +887,7 @@ private struct DetailPage: View {
         return matches.count == 1 ? matches.first : nil
     }
     private struct Arrival {
-        let minutes: Int
+        let minutes: Int?
         let remainingStops: Int?
         let distance: Double?
         var historicalClock: String? = nil
@@ -900,7 +900,7 @@ private struct DetailPage: View {
               realtime.targetStationID == nil || realtime.targetStationID == stop.sId else { return [] }
         if !realtime.realData {
             return TransitAPI.referenceClocks(realtime.historicalReference ?? [], at: now).map {
-                Arrival(minutes: 0, remainingStops: nil, distance: nil, historicalClock: $0)
+                Arrival(minutes: nil, remainingStops: nil, distance: nil, historicalClock: $0)
             }
         }
         return realtime.buses.compactMap { bus -> Arrival? in
@@ -1147,8 +1147,8 @@ private struct DetailPage: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(value.map { $0.historicalClock ?? String($0.minutes) } ?? "—").font(.system(size: value?.historical == true ? (primary ? 32 : 28) : (primary ? 43 : 36), weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-                if let value, !value.historical { Text("分钟").font(.system(size: 17, weight: .semibold)) }
+                Text(value?.historicalClock ?? value?.minutes.map { String($0) } ?? "—").font(.system(size: value?.historical == true ? (primary ? 32 : 28) : (primary ? 43 : 36), weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                if value?.minutes != nil { Text("分钟").font(.system(size: 17, weight: .semibold)) }
             }.foregroundStyle(primary ? ShaoxingTheme.gold : .white)
             Text(value.map { item in
                 if item.historical { return "非实时到站" }
