@@ -19,10 +19,43 @@ from business_http import latest
 from segment_bridge import bridge
 from catalogue_merge import protected, match_map
 
+def select_identity(oid, rows, relations):
+    """Select a relation-owned identity only for explicitly linked variants.
+    This is evidence for static recovery, not a current-service declaration.
+    """
+    if any(str(r.get('id'))!=oid for r in rows):raise ValueError('official_identity_conflict')
+    identities={(str(r.get('line_id') or ''),norm(r.get('line_name'))) for r in rows}
+    if any(lid in ('','0','999') or not name for lid,name in identities):
+        raise ValueError('official_identity_conflict')
+    if len(identities)==1:
+        lid,name=next(iter(identities))
+        return lid,name,rows,'single_identity'
+    parsed=[json.loads(raw) for raw in relations]
+    owners={str(rel.get('line_id') or '') for rel in parsed}
+    if len(owners)!=1 or '' in owners:
+        raise ValueError('relation_owner_ambiguous')
+    lid=next(iter(owners))
+    selected=[r for r in rows if str(r['line_id'])==lid]
+    names={norm(r['line_name']) for r in selected}
+    if not selected or len(names)!=1:raise ValueError('relation_owner_ambiguous')
+    if any(str(r.get('p_route_id') or '')!=lid for r in rows if str(r['line_id'])!=lid):
+        raise ValueError('unlinked_identity_conflict')
+    # Every variant must describe the same endpoint pair; different branches
+    # sharing a segment ID must remain in review.
+    pairs={(norm(r.get('line_up')),norm(r.get('line_down'))) for r in rows}
+    if len({tuple(sorted(x)) for x in pairs})!=1:
+        raise ValueError('alias_endpoint_conflict')
+    return lid,next(iter(names)),selected,'explicit_parent_relation_owner'
+
 def discover(c):
     local={str(oid) for oid, in c.execute("SELECT official_id FROM busx_segments") if oid}
     groups=defaultdict(list)
+    parent_names=defaultdict(set)
     for oid,raw in c.execute("SELECT segment_id,payload FROM official_lines"):
+        try:
+            row=json.loads(raw)
+            parent_names[str(row.get('line_id') or '')].add(norm(row.get('line_name')))
+        except (ValueError,TypeError,AttributeError):pass
         if oid and str(oid) not in ('0','999') and str(oid) not in local:
             groups[str(oid)].append(raw)
     relations=defaultdict(list)
@@ -35,18 +68,20 @@ def discover(c):
         def reject(reason):item['decision']=reason
         try:
             rows=[json.loads(raw) for raw in raws]
-            if any(str(r.get('id'))!=oid for r in rows):raise ValueError()
-            identities={(str(r.get('line_id') or ''),norm(r.get('line_name'))) for r in rows}
-            if len(identities)!=1:raise ValueError()
-            lid,label=next(iter(identities))
-            if not lid or lid in ('0','999') or not label:raise ValueError()
-            item.update(official_line_id=lid,name=label)
-        except (ValueError,TypeError,AttributeError):
-            reject('official_identity_conflict');continue
+            lid,label,selected,method=select_identity(oid,rows,relations[oid])
+            item.update(official_line_id=lid,name=label,identity_method=method,
+                        related_identities=sorted({str(r['line_id']) for r in rows}))
+        except (ValueError,TypeError,AttributeError,KeyError) as exc:
+            reason=str(exc)
+            reject(reason if reason in ('relation_owner_ambiguous','unlinked_identity_conflict','alias_endpoint_conflict') else 'official_identity_conflict');continue
         parents=c.execute("SELECT id,name FROM busx_lines WHERE official_id=?",(lid,)).fetchall()
-        if len(parents)!=1 or parents[0][0]!='2026'+lid or norm(parents[0][1])!=label:
+        parent='2026'+lid
+        if parents and (len(parents)!=1 or parents[0][0]!=parent or norm(parents[0][1])!=label):
             reject('parent_missing_or_conflict');continue
-        parent=parents[0][0]
+        if not parents:
+            if parent_names[lid]!={label} or c.execute("SELECT 1 FROM busx_lines WHERE id=?",(parent,)).fetchone():
+                reject('parent_missing_or_conflict');continue
+            item['new_parent']=True
         if c.execute("SELECT 1 FROM busx_segments WHERE id=?",(item['segment_id'],)).fetchone():
             reject('local_id_collision');continue
         if protected(c,item['segment_id']):
@@ -61,7 +96,7 @@ def discover(c):
                 st=str(rel.get('station_id') or '')
                 name=norm(rel.get('station_name'))
                 if not 1<=p<999 or st in ('','0','999') or not name:raise ValueError()
-                if rel.get('line_id') is not None and str(rel['line_id'])!=lid:raise ValueError()
+                if (item.get('new_parent') or rel.get('line_id') is not None) and str(rel.get('line_id') or '')!=lid:raise ValueError()
                 positions[p].add((st,name))
         except (ValueError,KeyError,TypeError,AttributeError):
             reject('invalid_relation');continue
@@ -76,14 +111,25 @@ def discover(c):
             reject('station_identity_missing_or_conflict');continue
         endpoints=(ordered[0][1],ordered[-1][1])
         target='-'.join(endpoints)
-        matches=[r for r in rows if target in (norm(r.get('line_up')),norm(r.get('line_down')))]
-        if len(matches)!=len(rows):
+        matches=[r for r in selected if target in (norm(r.get('line_up')),norm(r.get('line_down')))]
+        if len(matches)!=len(selected):
             reject('endpoint_conflict');continue
         if any((norm(a),norm(z))==endpoints for a,z in c.execute("SELECT start_name,end_name FROM busx_segments WHERE line_id=?",(parent,))):
             reject('same_direction_exists');continue
         item.update(decision='candidate',parent=parent,endpoints=list(endpoints),stations=['2026'+x[0] for x in ordered],
                     payload=json.dumps(matches[0],ensure_ascii=False,sort_keys=True))
     return result
+
+def insert_parent(c,r):
+    cols={x[1]:x for x in c.execute("PRAGMA table_info(busx_lines)")}
+    values={'id':r['parent'],'official_id':r['official_line_id'],'name':r['name']}
+    if 'status' in cols:values['status']='static_candidate'
+    if 'payload' in cols:values['payload']=r['payload']
+    if any(col[3] and col[4] is None and name not in values for name,col in cols.items()):
+        raise ValueError('unsupported parent schema: required columns')
+    keys=list(values)
+    c.execute("INSERT INTO busx_lines ("+','.join(keys)+") VALUES ("+','.join('?' for _ in keys)+")",
+              [values[k] for k in keys])
 
 def apply_preview(c,check=None):
     baseline=govern(c,False)
@@ -93,8 +139,12 @@ def apply_preview(c,check=None):
     candidates={r['segment_id']:r for r in missing if r['decision']=='candidate'}
     # Trial rows are inserted only in the disposable copy, so competing claims
     # are visible to the existing cross-source governance engine.
+    new_parents=set()
     with c:
         for r in candidates.values():
+            if r.get('new_parent') and r['parent'] not in new_parents:
+                insert_parent(c,r)
+                new_parents.add(r['parent'])
             c.execute("""INSERT INTO busx_segments(id,official_id,line_id,start_name,end_name,status,payload)
                 VALUES(?,?,?,?,?,'static_candidate',?)""",(r['segment_id'],r['official_segment_id'],r['parent'],*r['endpoints'],r['payload']))
     trial=govern(c,False)
@@ -127,6 +177,11 @@ def apply_preview(c,check=None):
             if r['decision']=='dual_source_recovery_candidate' and not c.execute("SELECT 1 FROM busx_route_stops WHERE segment_id=?",(sid,)).fetchone():
                 c.execute("DELETE FROM busx_segments WHERE id=?",(sid,))
                 r['decision']='protected_or_competing'
+    with c:
+        for parent in new_parents:
+            c.execute("""DELETE FROM busx_lines WHERE id=? AND NOT EXISTS
+                         (SELECT 1 FROM busx_segments WHERE line_id=?)""",(parent,parent))
+    added_parents=sorted(p for p in new_parents if c.execute("SELECT 1 FROM busx_lines WHERE id=?",(p,)).fetchone())
     after=govern(c,False)
     now={r['segment_id'] for r in after['segments'] if r['decision']=='confirmed'}
     if not confirmed<=now or any(r['segment_id'] not in now for r in changes):
@@ -147,6 +202,8 @@ def apply_preview(c,check=None):
     return {'status':'isolated_preview_only','before':baseline['counts'],'after':after['counts'],
             'historical_mappings_before':len(before),'historical_mappings_after':len(new),
             'missing_counts':dict(Counter(r['decision'] for r in missing)),
+            'identity_methods':dict(Counter(r.get('identity_method','unresolved') for r in missing)),
+            'added_parent_count':len(added_parents),'added_parents':added_parents,
             'unresolved_reasons':dict(Counter(x for r in unresolved for x in r['reasons'])),
             'unresolved_details':unresolved,'missing':missing,'changes':changes,
             'added_stops':sum(r['stations'] for r in changes)}
