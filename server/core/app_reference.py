@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from business_http import latest
 from segment_bridge import bridge,audit
 from yesterday_reference import reference
+from multi_day_reference import select_day
 
 ZONE=ZoneInfo("Asia/Shanghai")
 
@@ -22,7 +23,7 @@ def target_index(mapping):
         index[sid]=(r["direction_id"],{p["position"]:p["station_id"] for p in m["positions"]})
     return index
 
-def target_reference(candidate,index,sid,position,station,now,full_day=False):
+def target_reference(candidate,index,sid,position,station,now,full_day=False,multi_day=False):
     if now.tzinfo is None:raise ValueError("timezone required")
     now=now.astimezone(ZONE)
     if full_day and position!=1:raise ValueError("origin only")
@@ -34,7 +35,10 @@ def target_reference(candidate,index,sid,position,station,now,full_day=False):
     entry=index.get(sid)
     if not entry or not station or entry[1].get(position)!=station:
         return dict(out,reason="target_not_matched")
-    result=reference(candidate,entry[0],position,out["date"])
+    result=(select_day(candidate,entry[0],position,now,full_day) if multi_day else None)
+    if result is None:result=reference(candidate,entry[0],position,out["date"])
+    for k in ("source_date","reference_method","day_type_match","observed_hour_count"):
+        if k in result:out[k]=result[k]
     out["samples"]=[s for s in result["samples"]
                     if full_day or dt.datetime.fromisoformat(s["reference_at"]).replace(tzinfo=ZONE)>=now]
     # Server prepares presentation values; preserve legacy samples.

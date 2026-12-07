@@ -7,9 +7,12 @@ No interpolation, older-date fallback, live-provider calls or publication.
 import datetime as dt
 from business_query import metadata,observations
 
-def reference(c,did,position,day):
+def reference(c,did,position,day,source_date=None):
     target=dt.date.fromisoformat(day)
-    source=(target-dt.timedelta(days=1)).isoformat()
+    source=source_date or (target-dt.timedelta(days=1)).isoformat()
+    observed_day=dt.date.fromisoformat(source)
+    if not 1 <= (target-observed_day).days <= 7:
+        raise ValueError('reference date outside prior seven days')
     meta=metadata(c)
     if type(position) is not int or position<1:raise ValueError("invalid stop position")
     result={"status":"no_reference","date":target.isoformat(),"source_date":source,

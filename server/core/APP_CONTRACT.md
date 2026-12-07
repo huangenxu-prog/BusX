@@ -16,3 +16,5 @@ The client renders the public API. Collection and snapshot implementation are no
 - The combined contract is the default for refresh; direct live-only calls require explicit opt-in for compatibility tests. live_source_status records request success/failure, not proof of realtime coverage. All unknown/changed target modes are explicit errors. Release gate checks types, state consistency and empty responses, not just HTTP 200.
 
 - Build 32 presentation correction: projected historical arrival epochs are rendered as approximate remaining minutes, never red/live. Full-day origin departure clocks remain unchanged. Expired reference times disappear; countdown uses absolute epochs without reconstructing a date or selecting raw events.
+
+- Optional server-side multi-day reference (`--multi-day`): select a single prior observed day within the snapshot and seven-day lookback; same weekday/weekend class first, recent day for arrivals, wider observed hour coverage for origin. No union of different days, no fabricated trip, source_date remains the actual observation date. Ordinary yesterday-only audits retain their original meaning.
