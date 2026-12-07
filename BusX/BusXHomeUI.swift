@@ -104,6 +104,7 @@ struct ShaoxingRouteItem: Identifiable, Equatable {
     let last: String
     let fare: String
     let arrivalStatus: String
+    var referenceClocks: [String] = []
 }
 
 // MARK: - Background: native vector, no external image asset needed
@@ -195,7 +196,7 @@ struct RouteCardView: View {
         return "票价：" + value.replacingOccurrences(of: "元", with: "块")
     }
     private var status: String {
-        if route.arrivalStatus == "昨日参考" { return "昨日参考" }
+        if !route.referenceClocks.isEmpty { return "昨日记录" }
         if let m = route.arrival { return m <= 3 ? "马上进站" : "预计到站" }
         if route.arrivalStatus == "暂无到站预测" { return "勿晓得" }
         if route.arrivalStatus == "更新失败" { return "哎呀，出问题哉" }
@@ -224,11 +225,11 @@ struct RouteCardView: View {
                         Text(status).font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }.frame(minHeight: 20, alignment: .leading)
-                    metric(route.arrival, big: true)
+                    metric(route.arrival, clock: route.referenceClocks.first, big: true)
                 }.frame(width: 118, alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(route.arrivalStatus == "昨日参考" ? "下趟参考" : "下一趟").font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
-                    metric(route.next, big: false)
+                    Text(!route.referenceClocks.isEmpty ? "后续记录" : "下一趟").font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
+                    metric(route.next, clock: route.referenceClocks.dropFirst().first, big: false)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 14) {
                     Rectangle().fill(ShaoxingTheme.cardBorder).frame(width: 1)
@@ -245,8 +246,12 @@ struct RouteCardView: View {
             .contentShape(RoundedRectangle(cornerRadius: 20))
             .accessibilityElement(children: .combine)
     }
-    @ViewBuilder private func metric(_ minutes: Int?, big: Bool) -> some View {
-        if let minutes {
+    @ViewBuilder private func metric(_ minutes: Int?, clock: String?, big: Bool) -> some View {
+        if let clock {
+            Text(clock).font(.system(size: big ? 32 : 26, weight: .bold, design: .serif))
+                .foregroundStyle(ShaoxingTheme.ink).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                .frame(height: 48, alignment: .bottomLeading)
+        } else if let minutes {
             HStack(alignment: .lastTextBaseline, spacing: 4) {
                 Text(String(minutes)).font(.system(size: big ? 42 : 26, weight: .bold, design: .serif))
                     .foregroundStyle(big ? ShaoxingTheme.cinnabar : ShaoxingTheme.ink)
