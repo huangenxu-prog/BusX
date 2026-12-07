@@ -88,6 +88,7 @@ final class StationBoardStore: ObservableObject {
         let time: Date
         let buses: [TransitAPI.Vehicle]
         let historicalReference: [Date]?
+        let arrivalStatus: String?
     }
     @Published private(set) var routes: [BusRoute] = []
     @Published private(set) var stationTitle = "正在定位"
@@ -270,7 +271,7 @@ final class StationBoardStore: ObservableObject {
                 }
                 let message = entry.target == nil ? "缺少站台编号" :
                     failures.contains(entry.lineID) ? "更新失败" :
-                    !fresh ? "等待实时数据" : useReference ? "昨日参考" : estimates.isEmpty ? "暂无到站预测" : "预计到站"
+                    (!fresh || snapshot?.arrivalStatus == "refresh_pending") ? "等待实时数据" : useReference ? "昨日参考" : estimates.isEmpty ? "暂无到站预测" : "预计到站"
                 return Direction(id: entry.lineID, destination: entry.destination, first: entry.first,
                     last: entry.last, fare: entry.fare, station: entry.station, stationID: entry.stationID,
                     stationOrder: entry.order, distance: nil, arrival: minutes(0), next: minutes(1),
@@ -294,7 +295,7 @@ final class StationBoardStore: ObservableObject {
                 guard token == id else { return }
                 for pair in batch {
                     if let line = result.lines.first(where: { $0.line.lineId == pair.lineID }) {
-                        snapshots[pair.lineID] = Snapshot(time: Date(), buses: line.buses ?? [], historicalReference: line.historicalReference)
+                        snapshots[pair.lineID] = Snapshot(time: Date(), buses: line.buses ?? [], historicalReference: line.historicalReference, arrivalStatus: line.arrivalStatus)
                         failures.remove(pair.lineID)
                     } else {
                         snapshots.removeValue(forKey: pair.lineID); failures.insert(pair.lineID)
@@ -376,7 +377,7 @@ final class StationBoardStore: ObservableObject {
             while !Task.isCancelled && token == id {
                 await refresh(api, id: id)
                 guard token == id, !Task.isCancelled else { return }
-                status = routes.contains(where: { $0.directions.contains(where: { $0.arrivalStatus == "昨日参考" }) }) ? "本站 \(routes.count) 条线路 · 含昨日参考" : failures.isEmpty ? "本站 \(routes.count) 条线路 · 实时公交" :
+                status = routes.contains(where: { $0.directions.contains(where: { $0.arrivalStatus == "昨日参考" }) }) ? "本站 \(routes.count) 条线路 · 含昨日参考" : failures.isEmpty ? (fusionMode ? "本站 \(routes.count) 条线路 · 公交到站参考" : "本站 \(routes.count) 条线路 · 实时公交") :
                     (fusionMode ? "本站 \(routes.count) 条线路 · 部分实时数据不可用" : "本站 \(routes.count) 条线路 · 部分更新失败")
                 for _ in 0..<4 {
                     try await Task.sleep(nanoseconds: 5_000_000_000)
