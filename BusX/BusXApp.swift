@@ -916,7 +916,7 @@ private struct DetailPage: View {
             let count = bus.order.flatMap { $0 > 0 && $0 <= stop.order ? stop.order - $0 : nil }
             let distance = bus.distanceToWaitStn.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
             return Arrival(minutes: Int(ceil(seconds / 60)), remainingStops: count, distance: distance)
-        }.sorted { $0.minutes < $1.minutes }
+        }.sorted { ($0.minutes ?? Int.max) < ($1.minutes ?? Int.max) }
     }
     private var taskKey: String {
         "\(scenePhase)-\(direction?.id ?? "")-\(stop?.id ?? "")-\(nonce)"
