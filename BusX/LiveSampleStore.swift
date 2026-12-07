@@ -249,11 +249,10 @@ final class LiveSampleStore: ObservableObject {
             guard let eta = bus.eta, let snapshot else { return nil }
             return seconds(eta, observed: snapshot.time, now: now)
         }.sorted()
-        let refs = fresh ? (snapshot?.historicalReference ?? []).filter { $0 >= now }.map { Int(ceil($0.timeIntervalSince(now))) }.sorted() : []
+        let refs = fresh ? TransitAPI.referenceClocks(snapshot?.historicalReference ?? [], at: now) : []
         let useReference = estimates.isEmpty && !refs.isEmpty
-        let values = useReference ? refs : estimates
-        func minutes(_ i: Int) -> Int? {
-            values.indices.contains(i) ? Int(ceil(Double(values[i]) / 60)) : nil
+                func minutes(_ i: Int) -> Int? {
+            estimates.indices.contains(i) ? Int(ceil(Double(estimates[i]) / 60)) : nil
         }
         let state = stop == nil ? "未匹配站台" :
             (errors.contains(line.lineId) ? "更新失败" :
@@ -263,7 +262,7 @@ final class LiveSampleStore: ObservableObject {
             first: line.firstTime ?? "—", last: line.lastTime ?? "—", fare: line.price ?? "—",
             station: stop?.sn ?? "未匹配站台", stationID: stop?.sId, stationOrder: stop?.order,
             distance: distance, arrival: minutes(0), next: minutes(1), stations: detail.stations ?? [],
-            vehicleOrders: Array(Set(buses.compactMap { $0.order })).sorted(), arrivalStatus: state)
+            vehicleOrders: Array(Set(buses.compactMap { $0.order })).sorted(), arrivalStatus: state, referenceClocks: useReference ? Array(refs.prefix(2)) : [])
     }
 
     private func publish(now: Date) {
