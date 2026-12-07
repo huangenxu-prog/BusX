@@ -1138,7 +1138,7 @@ private struct DetailPage: View {
         if let day = formatter.date(from: reference.service_date),
            let yesterday = calendar.date(byAdding: .day, value: -1, to: day),
            reference.sample_dates == [formatter.string(from: yesterday)] {
-            return "根据昨天时间估算，非计划时间表。"
+            return "昨日实际记录，可能不完整，非计划时间表。"
         }
         return "根据\(reference.sample_dates.max() ?? "近期")时间估算，非计划时间表。"
     }
