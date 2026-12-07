@@ -195,6 +195,7 @@ struct RouteCardView: View {
         return "票价：" + value.replacingOccurrences(of: "元", with: "块")
     }
     private var status: String {
+        if route.arrivalStatus == "昨日参考" { return "昨日参考" }
         if let m = route.arrival { return m <= 3 ? "马上进站" : "预计到站" }
         if route.arrivalStatus == "暂无到站预测" { return "勿晓得" }
         if route.arrivalStatus == "更新失败" { return "哎呀，出问题哉" }
@@ -226,7 +227,7 @@ struct RouteCardView: View {
                     metric(route.arrival, big: true)
                 }.frame(width: 118, alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("下一趟").font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
+                    Text(route.arrivalStatus == "昨日参考" ? "下趟参考" : "下一趟").font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
                     metric(route.next, big: false)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 14) {
