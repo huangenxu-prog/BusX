@@ -2,10 +2,12 @@ import datetime as dt
 import json
 import threading
 import unittest
+import tempfile
+from pathlib import Path
 from http.server import ThreadingHTTPServer
 from urllib.request import urlopen,Request
 from urllib.error import HTTPError
-from app_http import handler,targets,combined
+from app_http import handler,targets,combined,Catalogue
 from app_reference import ZONE
 
 KEY=("2026seg",2,"2026stop")
@@ -20,8 +22,11 @@ class Fake:
         return "run",[dict(H,segment_id=s,position=p,station_id=st) for s,p,st in keys]
 class AppHttpTests(unittest.TestCase):
     def setUp(self):
-        self.cat=Fake();self.live=[live("not_verified")]
-        self.server=ThreadingHTTPServer(("127.0.0.1",0),handler(self.cat,lambda keys:self.live,lambda:dt.datetime(2026,12,7,9,tzinfo=ZONE)))
+        self.cat=Fake();self.live=[live("not_verified")];self.live_error=False
+        def fetch(keys):
+            if self.live_error:raise OSError("offline")
+            return self.live
+        self.server=ThreadingHTTPServer(("127.0.0.1",0),handler(self.cat,fetch,lambda:dt.datetime(2026,12,7,9,tzinfo=ZONE)))
         threading.Thread(target=self.server.serve_forever,daemon=True).start()
         self.addCleanup(self.server.server_close);self.addCleanup(self.server.shutdown)
         self.url="http://127.0.0.1:"+str(self.server.server_port)
@@ -75,6 +80,30 @@ class AppHttpTests(unittest.TestCase):
         r=self.get(path)[1]["items"][0]
         self.assertEqual((r["status"],r["reference_mode"]),("no_prediction","historical_candidate"))
         self.assertEqual(r["arrivals"],[])
+    def test_history_outage_preserves_live_and_marks_error(self):
+        path="/v1/app/arrivals/batch"+self.target
+        self.cat.fail=True
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual((r["status"],r["reference_mode"],r["history_status"]),("source_error","error","error"))
+        self.live=[live("refresh_pending")]
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual((r["status"],r["reference_mode"]),("refresh_pending","pending"))
+    def test_live_outage_history_fallback(self):
+        self.live_error=True
+        path="/v1/app/arrivals/batch"+self.target
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual((r["reference_mode"],r["live_source_status"]),("historical_candidate","error"))
+        self.cat.fail=True
+        r=self.get(path)[1]["items"][0]
+        self.assertEqual((r["reference_mode"],r["status"]),("error","source_error"))
+    def test_live_identity_mismatch_not_fallback(self):
+        self.live=[dict(live("not_verified"),station_id="2026other")]
+        self.assertEqual(self.get("/v1/app/arrivals/batch"+self.target)[0],503)
+    def test_catalogue_can_start_without_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            cat=Catalogue(root/"missing-business",root/"missing-analysis",root/"missing.db")
+            with self.assertRaises((OSError,ValueError,RuntimeError)):cat.snapshot()
     def test_reference_failure(self):
         self.cat.fail=True
         self.assertEqual(self.get("/v1/app/references/batch"+self.target)[0],503)

@@ -8,3 +8,7 @@ The client renders the public API. Collection and snapshot implementation are no
 - Keep existing UI labels and layout. Local clock formatting, countdown and expiry are presentation functions. No raw event selection or date reconstruction in the app.
 - Legacy response fields remain for Build 30. Deploy API before new client installation.
 - Offline fixtures exercise live, historical, unavailable, pending, invalid target and HTTP failure independently of collection.
+
+- Fault isolation: historical failure does not block startup or valid live predictions. When live transport fails, only an exact matched historical reference is eligible. If neither source can serve a result, return reference_mode=error, status=source_error, never silently no data. history_status and live_source_status distinguish source errors from normal responses. Invalid/mismatched upstream identity remains a request failure.
+- Origin request errors and normal no_reference are distinct. Vehicle status is distinct from empty positions. Refresh historical origin reference periodically, reject prior service day. Cache arrival identity by segment, station and position.
+- Legacy direct adapters are retained solely for compatibility and isolated regression fixtures; production calls the combined arrival contract. Release gate checks new fields against deployed service before packaging.

@@ -86,6 +86,8 @@ final class StationBoardStore: ObservableObject {
     }
     private struct Snapshot {
         let time: Date
+        let stationID: String
+        let order: Int
         let buses: [TransitAPI.Vehicle]
         let historicalReference: [Date]?
         let arrivalStatus: String?
@@ -238,6 +240,16 @@ final class StationBoardStore: ObservableObject {
     }
 
     private func setRows(_ values: [StationBoardEntry]) {
+        let targets = Dictionary(uniqueKeysWithValues: values.compactMap { entry in
+            entry.target.map { (entry.lineID, $0.id) }
+        })
+        let oldTargets = Dictionary(uniqueKeysWithValues: rows.compactMap { entry in
+            entry.target.map { (entry.lineID, $0.id) }
+        })
+        snapshots = snapshots.filter { key, value in
+            targets[key] == value.stationID + ":" + String(value.order)
+        }
+        failures = failures.filter { targets[$0] != nil && targets[$0] == oldTargets[$0] }
         rows = values
         groups = Dictionary(grouping: values) { StationBoardEntry.groupKey($0, directory: directory) }
     }
@@ -251,7 +263,9 @@ final class StationBoardStore: ObservableObject {
                 return $0.lineID < $1.lineID
             }
             let directions = entries.map { entry -> Direction in
-                let snapshot = snapshots[entry.lineID]
+                let snapshot = snapshots[entry.lineID].flatMap { value in
+                    value.stationID == entry.stationID && value.order == entry.order ? value : nil
+                }
                 let fresh = snapshot.map { now.timeIntervalSince($0.time) <= 60 } ?? false
                 let buses = fresh ? snapshot?.buses ?? [] : []
                 let estimates = buses.compactMap { bus -> Int? in
@@ -265,7 +279,7 @@ final class StationBoardStore: ObservableObject {
                 }.sorted()
                 let references = fresh ? TransitAPI.referenceClocks(snapshot?.historicalReference ?? [], at: now) : []
                 let useReference = estimates.isEmpty && !references.isEmpty
-                                func minutes(_ index: Int) -> Int? {
+                func minutes(_ index: Int) -> Int? {
                     estimates.indices.contains(index) ? Int(ceil(Double(estimates[index]) / 60)) : nil
                 }
                 let message = entry.target == nil ? "缺少站台编号" :
@@ -294,7 +308,7 @@ final class StationBoardStore: ObservableObject {
                 guard token == id else { return }
                 for pair in batch {
                     if let line = result.lines.first(where: { $0.line.lineId == pair.lineID }) {
-                        snapshots[pair.lineID] = Snapshot(time: Date(), buses: line.buses ?? [], historicalReference: line.historicalReference, arrivalStatus: line.arrivalStatus)
+                        snapshots[pair.lineID] = Snapshot(time: Date(), stationID: pair.stop.sId, order: pair.stop.order, buses: line.buses ?? [], historicalReference: line.historicalReference, arrivalStatus: line.arrivalStatus)
                         failures.remove(pair.lineID)
                     } else {
                         snapshots.removeValue(forKey: pair.lineID); failures.insert(pair.lineID)

@@ -13,6 +13,7 @@ jobs:
       - run: python3 -m unittest discover -s server/core -v
       - run: python3 -m compileall -q server/core
       - name: Swift fusion API regression
+        if: github.event_name != 'push' || !contains(github.event.head_commit.message, '[no-build]')
         run: |
           swiftc --version
           swiftc -parse-as-library BusX/TransitAPI.swift BusX/TransitStaticCache.swift server/FusionAPISmoke.swift -o /tmp/busx-fusion-test

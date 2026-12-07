@@ -81,6 +81,7 @@ final class FusionFixtureProtocol: URLProtocol, @unchecked Sendable {
                     item["arrivals"] = [["bus_id": "bus", "arrival_epoch": now+90, "travel_seconds": 90]]
                 }
                 if id == "202613" || id == "202614" { item["reference_mode"] = "unavailable"; item["historical_reference"] = NSNull() }
+                if id == "202617" { item["reference_mode"] = "error"; item["status"] = "source_error"; item["historical_reference"] = NSNull() }
                 if id == "202615" { item["reference_mode"] = "pending"; item["status"] = "refresh_pending"; item["historical_reference"] = NSNull() }
                 return item
             }
@@ -132,7 +133,7 @@ struct FusionAPISmoke {
         precondition(old.line?.firstTime == "06:20")
         precondition(old.buses == nil)
         let detail = try await api.detail(lineID:"202610", includeLive:true)
-        precondition(detail.buses?.count == 1 && detail.buses?.first?.order == 1)
+        precondition(detail.buses?.count == 1 && detail.buses?.first?.order == 1 && detail.vehicleStatus == "fresh")
         let stop = old.stations![0]
         let realtime = try await api.realtime(lineID:"202610",stop:stop)
         precondition(realtime.predictedSeconds(at:Date()).count == 1)
@@ -155,7 +156,7 @@ struct FusionAPISmoke {
         }
         precondition(combined.lines.first(where: { $0.line.lineId == "202612" })?.historicalReference == nil)
         precondition(!combined.lines.contains { $0.line.lineId == "202613" })
-        let empty = try await api.refresh(pairs:[("202614",stop),("202615",stop)], includeReference:true)
+        let empty = try await api.refresh(pairs:[("202614",stop),("202615",stop),("202617",stop)], includeReference:true)
         precondition(empty.lines.count == 2 && empty.lines.allSatisfy { $0.buses?.isEmpty == true })
         precondition(empty.lines.last?.arrivalStatus == "refresh_pending")
         do {

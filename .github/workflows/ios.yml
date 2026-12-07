@@ -97,6 +97,9 @@ jobs:
           endpoint=$(/usr/libexec/PlistBuddy -c 'Print :fusion_endpoint' BusX/SampleEndpoint.plist)
           curl --fail --silent --show-error --max-time 25 --get --data-urlencode 'scope=origin_day' --data-urlencode 'target=202617300258,1,202655211122110506884000' "${endpoint%/}/v1/app/arrivals/batch" > /tmp/busx-origin.json
           python3 -c 'import json; d=json.load(open("/tmp/busx-origin.json")); r=d["items"][0]; assert len(d["items"])==1 and (r["segment_id"],r["position"],r["station_id"])==("202617300258",1,"202655211122110506884000") and r["status"] in ("candidate_only","no_reference") and r["is_realtime"] is False; print("PUBLIC_ORIGIN_REFERENCE_OK")'
+      - name: Verify current deployed app contract before packaging
+        if: github.ref_name == 'rebuild/clean-architecture' && ((github.event_name == 'push' && contains(github.event.head_commit.message, '[package-ipa]')) || (github.event_name == 'workflow_dispatch' && inputs.package_ipa))
+        run: python3 server/core/verify_public_contract.py
       - name: Generate project
         run: xcodegen generate
       - name: Compile for iPhone

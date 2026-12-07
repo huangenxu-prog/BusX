@@ -35,8 +35,8 @@ def read_only(path):
 
 class Catalogue:
     def __init__(self,business,analysis,legacy):
-        self.business=Path(business);self.analysis=Path(analysis).resolve(strict=True)
-        self.legacy=Path(legacy).resolve(strict=True)
+        self.business=Path(business);self.analysis=Path(analysis).resolve()
+        self.legacy=Path(legacy).resolve()
         self.lock=threading.Lock();self.cached=None
     def snapshot(self):
         with self.lock:
@@ -72,6 +72,7 @@ def fetch_live(port,keys):
         conn.request("GET","/v1/arrivals/batch?"+q)
         response=conn.getresponse()
         raw=response.read(2_000_001)
+        if response.status==429 or response.status>=500:raise OSError("live source unavailable")
         if response.status!=200 or len(raw)>2_000_000:raise ValueError("live response")
         rows=json.loads(raw)["items"]
         if not isinstance(rows,list) or len(rows)!=len(keys):raise ValueError("live cardinality")
@@ -136,17 +137,38 @@ def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
                     run,items=catalogue.references(keys,clock(),full_day=True)
                     self.reply(200,{"run_id":run,"publication":"disabled","items":items});return
                 if u.path.endswith("/arrivals/batch"):
-                    if live is None:self.reply(503,{"status":"live_adapter_disabled"});return
-                    # Never synthesize a live failure into an eligible historical result.
-                    upstream=live(keys)
+                    # A transport outage can use independently matched history;
+                    # a malformed response or identity mismatch must not.
+                    live_failed=False
+                    try:
+                        if live is None:raise OSError("live adapter unavailable")
+                        upstream=live(keys)
+                        if len(upstream)!=len(keys) or any(
+                            (r.get("segment_id"),r.get("position"),r.get("station_id"))!=k
+                            for r,k in zip(upstream,keys)):raise ValueError("live target mismatch")
+                    except (OSError,http.client.HTTPException):
+                        live_failed=True
+                        upstream=[dict(segment_id=s,position=p,station_id=st,
+                                       status="unavailable",arrivals=[]) for s,p,st in keys]
                     now=clock()
                     rows=[normalize_live(r,now) for r in upstream]
                     try:
                         run,historical=catalogue.references(keys,now)
                         items=combined(keys,historical,rows)
+                        for item in items:
+                            item["history_status"]="ok"
+                            item["live_source_status"]="error" if live_failed else "ok"
+                            if live_failed and item["reference_mode"]!="historical_candidate":
+                                item.update(status="source_error",reference_mode="error")
                     except (OSError,ValueError,KeyError,sqlite3.Error,RuntimeError):
                         run=None
-                        items=[dict(r,reference_mode="realtime" if r.get("status")=="predicted" and r.get("arrivals") else "unavailable",historical_reference=None) for r in rows]
+                        items=[]
+                        for r in rows:
+                            mode=("realtime" if r.get("status")=="predicted" and r.get("arrivals")
+                                  else "pending" if r.get("status")=="refresh_pending" else "error")
+                            status=r["status"] if mode!="error" or r.get("status")=="target_changed" else "source_error"
+                            items.append(dict(r,status=status,reference_mode=mode,historical_reference=None,
+                                              history_status="error",live_source_status="error" if live_failed else "ok"))
                 else:run,items=catalogue.references(keys,clock())
                 self.reply(200,{"run_id":run,"publication":"disabled","items":items})
             except (OSError,ValueError,KeyError,TypeError,sqlite3.Error,RuntimeError,http.client.HTTPException):
@@ -166,7 +188,7 @@ def main():
     if not 1024<=a.port<=65535 or (a.live_port is not None and (not 1024<=a.live_port<=65535 or a.port==a.live_port)):
         p.error("invalid port")
     c=Catalogue(a.business,a.analysis,a.legacy)
-    c.snapshot()
+    # Load history lazily; missing or corrupt snapshots must not prevent startup.
     live=(lambda keys:fetch_live(a.live_port,keys)) if a.live_port else None
     with ThreadingHTTPServer(("127.0.0.1",a.port),handler(c,live)) as server:server.serve_forever()
 if __name__=="__main__":main()

@@ -868,6 +868,8 @@ private struct DetailPage: View {
     @State private var positionObserved: Date?
     @State private var positionLineID: String?
     @State private var schedule: TransitAPI.DepartureReference?
+    @State private var scheduleStatus = "正在更新"
+    @State private var vehicleStatus = "正在更新"
 
     init(live: LiveSampleStore, routeKey: String, lineID: String, stationID: String?, order: Int?) {
         self.live = live; self.routeKey = routeKey; self.initialLineID = lineID
@@ -990,7 +992,8 @@ private struct DetailPage: View {
                                     Text("往 " + d.destination).foregroundStyle(orange)
                                 }.font(.system(size: 14)).foregroundStyle(muted)
                                 if let schedule, schedule.line_id == d.id,
-                                   schedule.origin == d.stations.first?.sn, schedule.destination == d.destination {
+                                   schedule.origin == d.stations.first?.sn, schedule.destination == d.destination,
+                                   schedule.service_date == Self.serviceDay(now) {
                                     let groups = ["早上", "上午", "下午", "晚上"]
                                     ForEach(groups.indices, id: \.self) { index in
                                         let times = schedule.departures.sorted().filter { value in
@@ -1019,7 +1022,7 @@ private struct DetailPage: View {
                                     Text(departureReferenceNote(schedule))
                                         .font(.system(size: 12)).foregroundStyle(muted)
                                 } else {
-                                    Text("暂无可靠发车时间参考").font(.system(size: 15)).foregroundStyle(muted)
+                                    Text(scheduleStatus).font(.system(size: 15)).foregroundStyle(muted)
                                 }
                             }
                         }
@@ -1058,7 +1061,7 @@ private struct DetailPage: View {
                                         }
                                     }
                                 } else {
-                                    Text("暂无可靠车辆位置").font(.system(size: 15)).foregroundStyle(muted)
+                                    Text(vehicleStatus).font(.system(size: 15)).foregroundStyle(muted)
                                 }
                             }
                         }
@@ -1115,18 +1118,37 @@ private struct DetailPage: View {
         .background { HomeCanvas().ignoresSafeArea() }
         .navigationTitle(presentationRouteName(route?.name ?? LiveSampleStore.name(routeKey)))
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(scenePhase)-\(direction?.id ?? "")-\(direction?.stations.first?.sn ?? "")-\(direction?.destination ?? "")-\(nonce)") {
+        .task(id: "\(scenePhase)-\(direction?.id ?? "")-\(direction?.stations.first?.id ?? "")-\(direction?.destination ?? "")-\(nonce)") {
             schedule = nil
+            scheduleStatus = "正在更新"
             guard scenePhase == .active, let d = direction, let route,
-                  let origin = d.stations.first, let api = try? live.api() else { return }
-            do {
-                let result = try await api.originReference(lineID: d.id, name: route.originalName ?? route.name,
-                                                           origin: origin, destination: d.destination)
-                try Task.checkCancellation()
-                schedule = result
-            } catch { if !Task.isCancelled { schedule = nil; NSLog("BusX departure reference [%@]: %@", d.id, String(describing: error)) } }
+                  let origin = d.stations.first else { return }
+            // Re-read the stable API periodically, including across midnight.
+            while !Task.isCancelled {
+                do {
+                    let api = try live.api()
+                    let result = try await api.originReference(lineID: d.id, name: route.originalName ?? route.name,
+                                                               origin: origin, destination: d.destination)
+                    try Task.checkCancellation()
+                    schedule = result
+                    scheduleStatus = "暂无可靠发车时间参考"
+                } catch {
+                    if Task.isCancelled { return }
+                    schedule = nil; scheduleStatus = "更新失败"
+                }
+                do { try await Task.sleep(nanoseconds: 120_000_000_000) }
+                catch { return }
+            }
         }
         .task(id: taskKey) { await poll() }
+    }
+    private static func serviceDay(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = Calendar(identifier: .gregorian)
+        f.timeZone = TimeZone(identifier: "Asia/Shanghai")
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: date)
     }
     private func departureReferenceNote(_ reference: TransitAPI.DepartureReference) -> String {
         let formatter = DateFormatter()
@@ -1176,7 +1198,7 @@ private struct DetailPage: View {
         guard scenePhase == .active, let d = direction else { return }
         now = Date()
         positions = []; positionObserved = nil; realtime = nil; observed = nil
-        updateStatus = "正在更新"
+        updateStatus = "正在更新"; vehicleStatus = "正在更新"
         let target = stop
         while !Task.isCancelled {
             do {
@@ -1185,7 +1207,14 @@ private struct DetailPage: View {
                 positions = detail.line?.lineId == d.id ? Array(Set((detail.buses ?? []).compactMap { $0.order })).sorted() : []
                 positionLineID = detail.line?.lineId
                 positionObserved = Date()
-            } catch { if Task.isCancelled { return }; positions = [] }
+                switch detail.vehicleStatus {
+                case "fresh", "empty": vehicleStatus = "暂无可靠车辆位置"
+                case "not_verified": vehicleStatus = "暂无可靠车辆位置"
+                case "stale", "unavailable": vehicleStatus = "车辆位置暂不可用"
+                case nil: vehicleStatus = detail.buses == nil ? "车辆位置暂不可用" : "暂无可靠车辆位置"
+                default: vehicleStatus = "更新失败"
+                }
+            } catch { if Task.isCancelled { return }; positions = []; positionObserved = nil; vehicleStatus = "更新失败" }
             if let target {
                 do {
                     let rt = try await live.refreshDirection(lineID: d.id, station: target)
@@ -1201,7 +1230,9 @@ private struct DetailPage: View {
                 do { try await Task.sleep(nanoseconds: 10_000_000_000) }
                 catch { return }
                 now = Date()
-                if let observed, now.timeIntervalSince(observed) > 90 { positions = [] }
+                if let positionObserved, now.timeIntervalSince(positionObserved) > 90 {
+                    positions = []; vehicleStatus = "车辆位置暂不可用"
+                }
             }
         }
     }

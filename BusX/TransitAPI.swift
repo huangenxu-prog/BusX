@@ -150,6 +150,7 @@ struct TransitAPI {
         let buses: [Vehicle]?
         let reverseDirection: ReverseDirection?
         let empty: Bool?
+        var vehicleStatus: String? = nil
     }
     struct ReverseDirection: Codable { let lineId: String }
     struct RefreshResponse: Decodable { let lines: [RefreshedLine] }
@@ -553,8 +554,10 @@ extension TransitAPI {
                     physicalStId: $0.station_id, namesakeStId: nil)
         }
         var buses: [Vehicle]? = nil
+        var vehicleStatus: String? = nil
         if includeLive {
             let live: FusionLive = try await get("v1/segments/" + id + "/live", [:])
+            vehicleStatus = live.status
             if live.status == "fresh" || live.status == "empty" {
                 buses = (live.vehicles ?? []).filter { v in
                     v.order.map { (1...stops.count).contains($0) } ?? false
@@ -563,7 +566,7 @@ extension TransitAPI {
         }
         let reverse = s.reverse_segment_id.flatMap { validID($0) && $0 != id ? ReverseDirection(lineId: $0) : nil }
         return Detail(line: line, stations: stops, depDesc: nil, preArrivalTime: nil,
-                      buses: buses, reverseDirection: reverse, empty: false)
+                      buses: buses, reverseDirection: reverse, empty: false, vehicleStatus: vehicleStatus)
     }
     private func checkTarget(_ id: String, _ stop: Station) throws {
         try requireID(id); try requireID(stop.sId)
@@ -618,14 +621,16 @@ extension TransitAPI {
         guard response.items.count == 1, let row = response.items.first,
               row.segment_id == lineID, row.position == 1, row.station_id == origin.sId
         else { throw Failure.mismatchedLine }
-        guard row.status == "candidate_only", !row.is_realtime, row.publication == "disabled",
-              !row.departure_clocks.isEmpty else { return nil }
+        guard !row.is_realtime, row.publication == "disabled" else { throw Failure.invalidResponse }
+        if row.status == "no_reference", row.departure_clocks.isEmpty { return nil }
+        guard row.status == "candidate_only", !row.departure_clocks.isEmpty else { throw Failure.invalidResponse }
         return DepartureReference(line_id: lineID, name: name, origin: origin.sn,
             destination: destination, service_date: row.date, day_type: "yesterday",
             sample_dates: [row.source_date], departures: row.departure_clocks,
             source: "shaoxing_yesterday_observations")
     }
 
+    // Compatibility-only direct adapter, not used by the production station board or detail.
     private func fusionRealtime(_ id: String, stop: Station) async throws -> Realtime {
         try checkTarget(id, stop)
         let r: FusionArrival = try await get("v1/segments/" + id + "/arrivals",
@@ -673,6 +678,7 @@ extension TransitAPI {
                 case "unavailable":
                     guard ["not_verified","unavailable","no_prediction","empty"].contains(item.status) else { continue }
                     lines.append(RefreshedLine(line: stubLine(pair.lineID), buses: [], arrivalStatus: item.status))
+                case "error": continue
                 default: continue
                 }
             } else if let buses = try? converted(item, id: pair.lineID, stop: pair.stop) {
