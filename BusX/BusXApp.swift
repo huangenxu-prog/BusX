@@ -26,6 +26,7 @@ struct Direction: Identifiable, Hashable {
     let stations: [TransitAPI.Station]
     let vehicleOrders: [Int]
     let arrivalStatus: String
+    var referenceClocks: [String] = []
 }
 
 struct BusRoute: Identifiable, Hashable {
@@ -232,7 +233,7 @@ private struct HomeView: View {
                     destination: direction.displayDestination(routeName: route.name),
                     arrival: direction.arrival, next: direction.next,
                     first: direction.first, last: direction.last, fare: direction.fare,
-                    arrivalStatus: direction.arrivalStatus)
+                    arrivalStatus: direction.arrivalStatus, referenceClocks: direction.referenceClocks)
             }
         }
     }
@@ -889,7 +890,8 @@ private struct DetailPage: View {
         let minutes: Int
         let remainingStops: Int?
         let distance: Double?
-        var historical: Bool = false
+        var historicalClock: String? = nil
+        var historical: Bool { historicalClock != nil }
     }
     private var arrivals: [Arrival] {
         guard let realtime, let observed,
@@ -897,9 +899,8 @@ private struct DetailPage: View {
               realtime.targetOrder == stop.order, realtime.line?.lineId == direction?.id,
               realtime.targetStationID == nil || realtime.targetStationID == stop.sId else { return [] }
         if !realtime.realData {
-            return (realtime.historicalReference ?? []).filter { $0 >= now }.sorted().map {
-                Arrival(minutes: Int(ceil($0.timeIntervalSince(now) / 60)), remainingStops: nil,
-                        distance: nil, historical: true)
+            return TransitAPI.referenceClocks(realtime.historicalReference ?? [], at: now).map {
+                Arrival(minutes: 0, remainingStops: nil, distance: nil, historicalClock: $0)
             }
         }
         return realtime.buses.compactMap { bus -> Arrival? in
@@ -963,9 +964,9 @@ private struct DetailPage: View {
                             }
                         }
                         HStack(spacing: 14) {
-                            arrivalColumn(arrivals.first?.historical == true ? "下趟参考" : "下一辆", value: arrivals.first, primary: true)
+                            arrivalColumn(arrivals.first?.historical == true ? "昨日记录" : "下一辆", value: arrivals.first, primary: true)
                             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 64)
-                            arrivalColumn(arrivals.first?.historical == true ? "再下趟参考" : "再下一辆", value: arrivals.dropFirst().first, primary: false)
+                            arrivalColumn(arrivals.first?.historical == true ? "后续记录" : "再下一辆", value: arrivals.dropFirst().first, primary: false)
                         }.padding(18)
                             .background(LinearGradient(colors: [ShaoxingTheme.green, ShaoxingTheme.green.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
                         Surface {
@@ -1146,11 +1147,11 @@ private struct DetailPage: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(.white)
             HStack(alignment: .firstTextBaseline, spacing: 5) {
-                Text(value.map { String($0.minutes) } ?? "—").font(.system(size: primary ? 43 : 36, weight: .bold, design: .rounded)).monospacedDigit()
-                if value != nil { Text("分钟").font(.system(size: 17, weight: .semibold)) }
+                Text(value.map { $0.historicalClock ?? String($0.minutes) } ?? "—").font(.system(size: value?.historical == true ? (primary ? 32 : 28) : (primary ? 43 : 36), weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                if let value, !value.historical { Text("分钟").font(.system(size: 17, weight: .semibold)) }
             }.foregroundStyle(primary ? ShaoxingTheme.gold : .white)
             Text(value.map { item in
-                if item.historical { return "昨日参考" }
+                if item.historical { return "非实时到站" }
                 if let count = item.remainingStops { return "还有 \(count) 站" }
                 return "预计到站"
             } ?? (stop == nil ? "请选择站点" : updateStatus))
