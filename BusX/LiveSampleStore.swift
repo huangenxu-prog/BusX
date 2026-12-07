@@ -15,6 +15,8 @@ final class LiveSampleStore: ObservableObject {
         let order: Int
         let time: Date
         let buses: [TransitAPI.Vehicle]
+        let historicalReference: [Date]?
+        let arrivalStatus: String?
     }
     @Published private(set) var routes: [BusRoute] = []
     @Published private(set) var status = "正在连接"
@@ -247,12 +249,15 @@ final class LiveSampleStore: ObservableObject {
             guard let eta = bus.eta, let snapshot else { return nil }
             return seconds(eta, observed: snapshot.time, now: now)
         }.sorted()
+        let refs = fresh ? (snapshot?.historicalReference ?? []).filter { $0 >= now }.map { Int(ceil($0.timeIntervalSince(now))) }.sorted() : []
+        let useReference = estimates.isEmpty && !refs.isEmpty
+        let values = useReference ? refs : estimates
         func minutes(_ i: Int) -> Int? {
-            estimates.indices.contains(i) ? Int(ceil(Double(estimates[i]) / 60)) : nil
+            values.indices.contains(i) ? Int(ceil(Double(values[i]) / 60)) : nil
         }
         let state = stop == nil ? "未匹配站台" :
             (errors.contains(line.lineId) ? "更新失败" :
-                (!fresh ? "等待实时数据" : (estimates.isEmpty ? "暂无到站预测" : "预计到站")))
+                (!fresh || snapshot?.arrivalStatus == "refresh_pending" ? "等待实时数据" : useReference ? "昨日参考" : (estimates.isEmpty ? "暂无到站预测" : "预计到站")))
         let distance = fix.flatMap { point in stop.flatMap { Self.distance($0, from: point) } }.map { Int($0.rounded()) }
         return Direction(id: line.lineId, destination: line.endSn ?? "终点待确认",
             first: line.firstTime ?? "—", last: line.lastTime ?? "—", fare: line.price ?? "—",
@@ -283,7 +288,7 @@ final class LiveSampleStore: ObservableObject {
             if Task.isCancelled || generation != token { return }
             let group = Array(pairs[start..<min(start + 5, pairs.count)])
             do {
-                let response = try await api.refresh(pairs: group)
+                let response = try await api.refresh(pairs: group, includeReference: true)
                 try Task.checkCancellation()
                 guard generation == token else { return }
                 let received = Date()
@@ -291,7 +296,7 @@ final class LiveSampleStore: ObservableObject {
                     // A manually selected stop may have changed while the request was in flight.
                     guard selectedStop(lineID: pair.lineID)?.id == pair.stop.id else { continue }
                     if let row = response.lines.first(where: { $0.line.lineId == pair.lineID }) {
-                        snapshots[pair.lineID] = Snapshot(station: pair.stop.sId, order: pair.stop.order, time: received, buses: row.buses ?? [])
+                        snapshots[pair.lineID] = Snapshot(station: pair.stop.sId, order: pair.stop.order, time: received, buses: row.buses ?? [], historicalReference: row.historicalReference, arrivalStatus: row.arrivalStatus)
                         errors.remove(pair.lineID)
                     } else {
                         snapshots.removeValue(forKey: pair.lineID)
@@ -310,7 +315,7 @@ final class LiveSampleStore: ObservableObject {
         }
         guard !Task.isCancelled, generation == token else { return }
         status = keys.isEmpty ? "暂无关注线路" : pairs.isEmpty ? "附近无匹配站台" :
-            (keys.allSatisfy { catalog[$0] != nil } && errors.intersection(Set(pairs.map { $0.lineID })).isEmpty ? "实时公交" : "部分数据暂不可用")
+            (keys.allSatisfy { catalog[$0] != nil } && errors.intersection(Set(pairs.map { $0.lineID })).isEmpty ? (fusionMode ? "公交到站参考" : "实时公交") : "部分数据暂不可用")
     }
 
     func updateLocation(_ location: CLLocation?) {
@@ -347,7 +352,7 @@ final class LiveSampleStore: ObservableObject {
     // A detail page can refresh its own selected station without polling all unrelated routes.
     func refreshDirection(lineID: String, station: TransitAPI.Station) async throws -> TransitAPI.Realtime {
         let api = try api()
-        return try await api.realtime(lineID: lineID, stop: station)
+        return try await api.boardingReference(lineID: lineID, stop: station)
     }
 
     func currentDetail(lineID: String) async throws -> TransitAPI.Detail {
