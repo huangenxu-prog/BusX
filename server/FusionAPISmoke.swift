@@ -44,6 +44,39 @@ final class FusionFixtureProtocol: URLProtocol, @unchecked Sendable {
                 {"segment_id":"202610","position":1,"station_id":"\(stop)","status":"target_changed","arrivals":null}
                 """
             }
+        case "/v1/app/arrivals/batch":
+            let requested = q.filter { $0.name == "target" }.map { $0.value ?? "" }
+            let day = DateFormatter()
+            day.calendar = Calendar(identifier: .gregorian)
+            day.locale = Locale(identifier: "en_US_POSIX")
+            day.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+            day.dateFormat = "yyyy-MM-dd"
+            let stamp = DateFormatter()
+            stamp.calendar = day.calendar
+            stamp.locale = day.locale
+            stamp.timeZone = day.timeZone
+            stamp.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+            let reference = Date(timeIntervalSince1970: now + 120)
+            let observed = reference.addingTimeInterval(-86400)
+            let items: [[String: Any]] = requested.map { target in
+                let id = String(target.split(separator: ",")[0])
+                let hist: [String: Any] = [
+                    "segment_id": id, "position": 1,
+                    "station_id": id == "202612" ? "2026102" : "2026101",
+                    "date": day.string(from: reference), "source_date": day.string(from: observed),
+                    "status": "candidate_only", "is_realtime": false, "publication": "disabled",
+                    "samples": [["reference_at": stamp.string(from: reference), "observed_at": stamp.string(from: observed), "event_type": "1"]]
+                ]
+                var item: [String: Any] = ["segment_id": id, "position": 1, "station_id": "2026101",
+                    "status": id == "202613" ? "target_changed" : "not_verified",
+                    "arrivals": NSNull(), "reference_mode": "historical_candidate", "historical_reference": hist]
+                if id == "202610" {
+                    item["status"] = "predicted"; item["received_at"] = now
+                    item["arrivals"] = [["bus_id": "bus", "arrival_epoch": now+90, "travel_seconds": 90]]
+                }
+                return item
+            }
+            data = String(decoding: try! JSONSerialization.data(withJSONObject: ["items":items]), as: UTF8.self)
         case "/v1/arrivals/batch":
             precondition(q.filter { $0.name == "target" }.map { $0.value ?? "" } ==
                 ["202610,1,2026101","202611,1,2026101"])
@@ -98,6 +131,16 @@ struct FusionAPISmoke {
         } catch TransitAPI.Failure.realtimeUnavailable {}
         let batch = try await api.refresh(pairs:[("202610",stop),("202611",stop)])
         precondition(batch.lines.map { $0.line.lineId } == ["202610"])
+        let combined = try await api.refresh(pairs:[("202610",stop),("202611",stop),("202612",stop),("202613",stop)], includeReference:true)
+        let live = combined.lines.first(where: { $0.line.lineId == "202610" })
+        precondition(live?.buses?.count == 1 && live?.historicalReference == nil)
+        var shanghai = Calendar(identifier: .gregorian)
+        shanghai.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        if shanghai.isDate(Date(), inSameDayAs: Date().addingTimeInterval(120)) {
+            let history = combined.lines.first(where: { $0.line.lineId == "202611" })
+            precondition(history?.buses?.isEmpty == true && history?.historicalReference?.count == 1)
+        }
+        precondition(!combined.lines.contains { ["202612","202613"].contains($0.line.lineId) })
         let platform = try await api.stopDetail(physicalID:"2026101",namesakeID:nil)
         precondition(platform.stations.first?.lines?.first?.catalogId == "line:20261")
         let nearby = try await api.nearby(latitude:29.9,longitude:120.6)
