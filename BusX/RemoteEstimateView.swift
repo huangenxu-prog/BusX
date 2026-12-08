@@ -18,14 +18,12 @@ struct RemoteEstimateCoverage: Codable {
             if (south...north).contains(p.latitude) && (west...east).contains(p.longitude) { return false }
             // Conservative enclosing rectangle, not city centre distance.
             let latGap = max(south-p.latitude, p.latitude-north, 0)
-            let lonGap = min(abs(p.longitude-west), abs(p.longitude-east))
             if latGap > 0.3 { return true }
             if p.longitude < west || p.longitude > east {
                 let nearest = CLLocation(latitude: min(max(p.latitude,south),north),
                                          longitude: p.longitude < west ? west : east)
                 return fix.distance(from: nearest) - fix.horizontalAccuracy > 30_000
             }
-            _ = lonGap
             return fix.distance(from: CLLocation(latitude: min(max(p.latitude,south),north), longitude:p.longitude)) - fix.horizontalAccuracy > 30_000
         }
     }
@@ -72,7 +70,7 @@ struct RemoteEstimateSnapshot: Codable {
               let target = RemoteEstimateClock.parse(service_date) else { return false }
         return items.allSatisfy { item in
             guard !item.id.isEmpty, !item.line_id.isEmpty, !item.name.isEmpty,
-                  item.stops.map(\.position) == Array(1...max(1,item.stops.count)).prefix(item.stops.count).map({$0}) else { return false }
+                  item.stops.map(\.position) == item.stops.indices.map({ $0 + 1 }) else { return false }
             if item.trips.isEmpty { return item.source_date == nil }
             guard item.stops.count >= 2, item.trips.count <= 5000,
                   let day = item.source_date.flatMap(RemoteEstimateClock.parse),
@@ -321,5 +319,17 @@ private struct RemoteEstimateDetail: View {
         }
         .background { ShaoxingPaperBackground() }
         .navigationTitle(item.name).navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+// Keep platform-independent API smoke builds free of SwiftUI model dependencies.
+extension TransitAPI {
+    func remoteEstimateCoverage() async throws -> RemoteEstimateCoverage {
+        guard fusionMode else { throw Failure.invalidEndpoint }
+        return try await get("v1/app/estimate-coverage", [:])
+    }
+    func remoteEstimates() async throws -> RemoteEstimateSnapshot {
+        guard fusionMode else { throw Failure.invalidEndpoint }
+        return try await get("v1/app/estimates/daily", [:], maxBytes: 12_000_000)
     }
 }
