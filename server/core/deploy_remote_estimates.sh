@@ -22,6 +22,9 @@ done
 mkdir -p "$state"
 exec 9>"$state/deploy.lock"
 flock -n 9
+log="$state/deploy-$(date +%Y%m%d-%H%M%S).log"
+exec > >(tee -a "$log") 2>&1
+echo "Deployment log: $log"
 if [[ ! -d "$rel" ]]; then
     mkdir "$rel"
     git -C "$repo" archive "$sha" server | tar -x -C "$rel"
@@ -49,9 +52,15 @@ printf '%s\n' "$conf" > "$backup/nginx.path"
 printf '%s\n' "$sha" > "$backup/revision"
 changed=0
 rollback() {
+    local rc=$1 line=$2 command=$3
     trap - ERR
     set +e
-    echo "Deployment failed. Removing only newly added estimate services."
+    echo "Deployment failed: exit=$rc line=$line command=$command"
+    echo "Removing only newly added estimate services."
+    journalctl -u "$api" -n 20 --no-pager
+    for f in "$backup"/proxy-*.headers "$backup"/proxy-*.stderr; do
+        [[ ! -f "$f" ]] || { echo "===== $f ====="; cat "$f"; }
+    done
     systemctl disable --now "$timer"
     systemctl stop "$api" "$job"
     rm -f "$units/$api" "$units/$job" "$units/$timer"
@@ -63,7 +72,7 @@ rollback() {
     echo "Backup: $backup"
     exit 1
 }
-trap rollback ERR
+trap 'rollback "$?" "$LINENO" "$BASH_COMMAND"' ERR
 cat > "$units/$api" <<EOF
 [Unit]
 Description=BusX independent historical estimate API
@@ -103,7 +112,7 @@ EOF
 systemctl daemon-reload
 systemd-analyze verify "$units/$api" "$units/$job" "$units/$timer"
 systemctl start "$api"
-curl -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 15 http://127.0.0.1:18767/v1/app/estimates/daily > "$backup/local.json"
+curl --noproxy "*" -fsS --retry 10 --retry-connrefused --retry-delay 1 --max-time 15 http://127.0.0.1:18767/v1/app/estimates/daily > "$backup/local.json"
 cmp "$snapshot" "$backup/local.json"
 changed=1
 python3 - "$conf" <<'PY'
@@ -121,10 +130,26 @@ p.write_text(s.replace(marker,new+marker))
 PY
 nginx -t
 systemctl reload nginx
-# Loopback HTTPS routing check only: certificate validation is not part of this test.
-curl -kfsS --max-time 20 -H 'Host: 8.153.96.190' https://127.0.0.1/busx/v1/app/estimates/daily > "$backup/proxied.json"
+# Test the actual IP virtual host without environment proxies or external routing.
+# Allow old nginx workers to drain after graceful reload. Keep HTTP error evidence.
+probe() {
+    local route=$1 output=$2 tag=$3 code attempt
+    for attempt in {1..8}; do
+        code=$(curl --noproxy '*' --connect-to 8.153.96.190:443:127.0.0.1:443 \
+            -ksS --connect-timeout 4 --max-time 15 \
+            -D "$backup/proxy-$tag.headers" -o "$output" -w '%{http_code}' \
+            "https://8.153.96.190/busx/v1/app/$route" 2>"$backup/proxy-$tag.stderr") || true
+        echo "HTTPS $route attempt=$attempt status=${code:-transport_error}"
+        if [[ "$code" == 200 ]]; then return 0; fi
+        cat "$backup/proxy-$tag.stderr"
+        sleep 1
+    done
+    return 1
+}
+probe estimates/daily "$backup/proxied.json" daily
 cmp "$snapshot" "$backup/proxied.json"
-curl -kfsS --max-time 10 -H 'Host: 8.153.96.190' https://127.0.0.1/busx/v1/app/estimate-coverage
+probe estimate-coverage "$backup/coverage.json" coverage
+cat "$backup/coverage.json"
 echo
 systemctl enable "$api"
 systemctl enable --now "$timer"
