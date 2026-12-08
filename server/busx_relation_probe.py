@@ -11,7 +11,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-API="biz06003059gjxlzdgxfy"
+API="biz06003059gjcxlzdgx"
 
 
 def adapter(source):
@@ -43,6 +43,8 @@ def probe(call,targets):
         if i:time.sleep(5)
         try:
             rows=records(call(API,params))
+            if rows and not {"line_id","segmentid","station_id","station_number"}.issubset(rows[0]):
+                raise ValueError("unexpected current relation schema")
             pairs=Counter(pair(r) for r in rows)
             result={"mode":mode,"target":target,"rows":len(rows),
                     "field_names":sorted(rows[0]) if rows else [],
