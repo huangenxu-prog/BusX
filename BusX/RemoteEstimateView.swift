@@ -17,8 +17,6 @@ struct RemoteEstimateCoverage: Codable {
             let p = fix.coordinate
             if (south...north).contains(p.latitude) && (west...east).contains(p.longitude) { return false }
             // Conservative enclosing rectangle, not city centre distance.
-            let latGap = max(south-p.latitude, p.latitude-north, 0)
-            if latGap > 0.3 { return true }
             if p.longitude < west || p.longitude > east {
                 let nearest = CLLocation(latitude: min(max(p.latitude,south),north),
                                          longitude: p.longitude < west ? west : east)
@@ -30,7 +28,8 @@ struct RemoteEstimateCoverage: Codable {
     let schema: Int
     let service_date: String
     let bounds: Bounds
-    static let fallback = Bounds(south:29,north:31,west:119,east:122)
+    // Last deployed official catalogue bounds; refreshed from the service when available.
+    static let fallback = Bounds(south:29.707731,north:30.331244,west:120.288903,east:121.08942)
 }
 
 struct RemoteEstimateSnapshot: Codable {
@@ -119,7 +118,9 @@ final class RemoteEstimateStore: ObservableObject {
     @Published private(set) var snapshot: RemoteEstimateSnapshot?
     @Published private(set) var status = "正在读取历史估算"
     private var coverageAttempt: String?
+    private var coverageRetryAt = Date.distantPast
     private var snapshotAttempt: String?
+    private var snapshotRetryAt = Date.distantPast
     private var busy = false
     private var cache: URL? { FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first }
     init() {
@@ -134,10 +135,11 @@ final class RemoteEstimateStore: ObservableObject {
     }
     func refreshCoverage(api: TransitAPI) async {
         let day=RemoteEstimateClock.day()
-        guard coverageAttempt != day else { return }
-        coverageAttempt=day
+        guard coverageAttempt != day, Date() >= coverageRetryAt else { return }
+        coverageRetryAt=Date().addingTimeInterval(300)
         guard let value=try? await api.remoteEstimateCoverage(), !Task.isCancelled,
               value.schema==1,value.bounds.valid else { return }
+        coverageAttempt=day
         coverage=value
         if let url=cache?.appendingPathComponent("busx-estimate-coverage-v1.json"),
            let data=try? JSONEncoder().encode(value) { try? data.write(to:url,options:.atomic) }
@@ -151,8 +153,8 @@ final class RemoteEstimateStore: ObservableObject {
         }
         guard !busy else { return }
         if !force,snapshot?.service_date==day { status="历史估算 · 今日已缓存";return }
-        guard force || snapshotAttempt != day else { return }
-        snapshotAttempt=day;busy=true
+        guard force || snapshotAttempt != day || Date() >= snapshotRetryAt else { return }
+        snapshotAttempt=day;snapshotRetryAt=Date().addingTimeInterval(300);busy=true
         defer { busy=false }
         do {
             let value=try await api.remoteEstimates()
@@ -181,6 +183,7 @@ private struct EstimateRide: Codable {
 struct RemoteEstimateHome: View {
     @ObservedObject var store: RemoteEstimateStore
     @ObservedObject var live: LiveSampleStore
+    let onRelocate: () -> Void
     @Environment(\.scenePhase) private var phase
     @AppStorage("busxSavedRidesV2") private var ridesRaw="[]"
     @State private var tab=0
@@ -205,7 +208,11 @@ struct RemoteEstimateHome: View {
             NavigationStack(path:$path) {
                 TimelineView(.periodic(from:.now,by:60)) { tick in
                     VStack(alignment:.leading,spacing:8) {
-                        Text("异地模式 · 历史估算").font(.system(size:14,weight:.medium)).foregroundStyle(ShaoxingTheme.green)
+                        HStack {
+                            Text("全市线路 · 历史估算").font(.system(size:14,weight:.medium)).foregroundStyle(ShaoxingTheme.green)
+                            Spacer()
+                            Button("重新定位", action:onRelocate).font(.system(size:14,weight:.medium)).foregroundStyle(ShaoxingTheme.green)
+                        }
                         Text(tab==0 ? "绍兴公交" : tab==1 ? "线路与站点" : "关注线路")
                             .font(.system(size:36,weight:.bold,design:.serif)).foregroundStyle(ShaoxingTheme.ink)
                         Capsule().fill(ShaoxingTheme.cinnabar).frame(width:36,height:4)
