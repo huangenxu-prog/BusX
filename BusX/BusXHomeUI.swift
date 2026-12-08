@@ -105,6 +105,7 @@ struct ShaoxingRouteItem: Identifiable, Equatable {
     let fare: String
     let arrivalStatus: String
     var referenceMinutes: [Int] = []
+    var estimateOrigin = false
 }
 
 // MARK: - Background: native vector, no external image asset needed
@@ -196,7 +197,8 @@ struct RouteCardView: View {
         return "票价：" + value.replacingOccurrences(of: "元", with: "块")
     }
     private var status: String {
-        TransitAPI.arrivalLabel(minutes: route.arrival ?? route.referenceMinutes.first,
+        if route.estimateOrigin { return route.arrivalStatus }
+        return TransitAPI.arrivalLabel(minutes: route.arrival ?? route.referenceMinutes.first,
                                 historical: route.arrival == nil && !route.referenceMinutes.isEmpty)
     }
     var body: some View {
