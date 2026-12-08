@@ -37,3 +37,29 @@ class CycleTests(unittest.TestCase):
         r=cycle(self.c,self.folder,lambda db:{})
         self.assertEqual(r['status'],'no_eligible_changes')
         self.assertEqual(self.c.execute('SELECT COUNT(*) FROM busx_route_stops').fetchone()[0],0)
+
+    def test_mapping_conflict_isolated_without_live_write(self):
+        self.owner('1')
+        def check(db):
+            count=db.execute('SELECT COUNT(*) FROM busx_route_stops').fetchone()[0]
+            return {} if count else {'existing':['original']}
+        r=cycle(self.c,self.folder,check)
+        self.assertEqual(r['status'],'no_safe_changes')
+        self.assertTrue(r['full_preview_mapping_conflict'])
+        self.assertEqual(r['conflict_skipped'],1)
+        self.assertEqual(self.c.execute('SELECT COUNT(*) FROM busx_route_stops').fetchone()[0],0)
+        self.assertFalse((self.folder/'before.sqlite3').exists())
+        report=json.loads((self.folder/'preview.json').read_text())
+        self.assertEqual(report['status'],'conflicted_preview_only')
+        self.assertEqual(len(report['conflicts']),1)
+
+    def test_full_preview_conflict_safe_existing_repair(self):
+        self.owner('1')
+        from busx_catalogue_preview import apply_preview
+        def preview_with_extra_conflict(db,check):
+            apply_preview(db,check)
+            raise ValueError('historical mapping regression')
+        r=cycle(self.c,self.folder,lambda db:{},preview_fn=preview_with_extra_conflict)
+        self.assertEqual(r['status'],'applied')
+        self.assertTrue(r['full_preview_mapping_conflict'])
+        self.assertEqual(r['added_stops'],2)
