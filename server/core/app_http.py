@@ -17,6 +17,7 @@ from app_reference import ZONE,target_index,target_reference,select
 from business_http import latest
 from business_query import metadata
 from segment_bridge import bridge
+from planned_origin import PlannedOrigins
 
 TARGET=re.compile(r"(2026[A-Za-z0-9_-]+),([1-9][0-9]{0,2}),(2026[A-Za-z0-9_-]+)")
 RUN=re.compile(r"\d{4}-\d{2}-\d{2}-[a-f0-9]{32}")
@@ -34,11 +35,12 @@ def read_only(path):
     return sqlite3.connect(Path(path).resolve(strict=True).as_uri()+"?mode=ro",uri=True,timeout=5)
 
 class Catalogue:
-    def __init__(self,business,analysis,legacy,multi_day=False):
+    def __init__(self,business,analysis,legacy,multi_day=False,origin_index=None):
         self.multi_day=multi_day
         self.business=Path(business);self.analysis=Path(analysis).resolve()
         self.legacy=Path(legacy).resolve()
         self.lock=threading.Lock();self.cached=None
+        self.plans=PlannedOrigins.load(origin_index) if origin_index is not None else None
     def snapshot(self):
         with self.lock:
             path,pointer=latest(self.business)
@@ -61,9 +63,20 @@ class Catalogue:
             return result
     def references(self,keys,now,full_day=False):
         path,run,index,counts,stops=self.snapshot()
+        planned={}
+        if full_day and self.plans is not None:
+            try:
+                with closing(read_only(self.legacy)) as legacy:
+                    legacy.execute("BEGIN")
+                    planned=self.plans.references(legacy,keys,now)
+            except (OSError,ValueError,sqlite3.Error):
+                # An unavailable optional index must not remove observed references.
+                planned={}
         with closing(read_only(path)) as c:
             c.execute("BEGIN")
-            return run,[target_reference(c,index,*k,now,full_day=full_day,multi_day=self.multi_day) for k in keys]
+            return run,[planned[k] if k in planned else
+                        target_reference(c,index,*k,now,full_day=full_day,multi_day=self.multi_day)
+                        for k in keys]
 
 def fetch_live(port,keys):
     # Fixed loopback endpoint; no redirect or direct provider request.
@@ -191,10 +204,11 @@ def main():
     p.add_argument("--port",type=int,default=18766)
     p.add_argument("--live-port",type=int)
     p.add_argument("--multi-day",action="store_true",help="use prior seven days of matched official observations")
+    p.add_argument("--origin-index",type=Path,help="audited historical plan index; origin_day only")
     a=p.parse_args()
     if not 1024<=a.port<=65535 or (a.live_port is not None and (not 1024<=a.live_port<=65535 or a.port==a.live_port)):
         p.error("invalid port")
-    c=Catalogue(a.business,a.analysis,a.legacy,multi_day=a.multi_day)
+    c=Catalogue(a.business,a.analysis,a.legacy,multi_day=a.multi_day,origin_index=a.origin_index)
     # Load history lazily; missing or corrupt snapshots must not prevent startup.
     live=(lambda keys:fetch_live(a.live_port,keys)) if a.live_port else None
     with ThreadingHTTPServer(("127.0.0.1",a.port),handler(c,live)) as server:server.serve_forever()
