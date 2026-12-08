@@ -131,7 +131,6 @@ struct RootView: View {
     @StateObject private var live = LiveSampleStore()
     @StateObject private var board = StationBoardStore()
     @StateObject private var location = LocationService()
-    @StateObject private var estimates = RemoteEstimateStore()
     @Environment(\.scenePhase) private var scenePhase
     @State private var selectedTab = 0
     @State private var homePath: [Destination] = []
@@ -161,37 +160,7 @@ struct RootView: View {
         }
     }
 
-    private var useEstimateMode: Bool {
-        if estimates.outside(location.fix) { return true }
-        return StationBoardStore.estimateFallback(fix: location.fix, emptyFix: board.noNearbyFix,
-                                                  locationStatus: location.status)
-    }
-
     var body: some View {
-        Group {
-            if useEstimateMode {
-                RemoteEstimateHome(store: estimates, live: live, onRelocate: {
-                    board.select(nil)
-                    location.locate()
-                })
-            } else {
-                localBody
-            }
-        }
-        .task(id: scenePhase) {
-            if scenePhase == .active { location.locate() } else { location.stop() }
-        }
-        .task(id: scenePhase) {
-            if scenePhase == .active, let api = try? live.api() {
-                while !Task.isCancelled {
-                    await estimates.refreshCoverage(api: api)
-                    do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
-                }
-            }
-        }
-    }
-
-    private var localBody: some View {
         VStack(spacing: 0) {
         ZStack {
             NavigationStack(path: $homePath) {
@@ -227,6 +196,9 @@ struct RootView: View {
         .tint(orange)
         .background { HomeCanvas().ignoresSafeArea() }
         .preferredColorScheme(.light)
+        .task(id: scenePhase) {
+            if scenePhase == .active { location.locate() } else { location.stop() }
+        }
         .task(id: "\(scenePhase)-\(stored)") {
             if scenePhase == .active {
                 while !Task.isCancelled {
