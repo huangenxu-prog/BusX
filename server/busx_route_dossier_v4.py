@@ -13,8 +13,10 @@ from pathlib import Path
 from busx_route_dossier import ident, ro
 from busx_route_dossier_v2 import interval
 from busx_route_dossier_v3 import collect
-from core.business_http import latest
-from core.business_query import metadata
+import sys
+sys.path.insert(0,str(Path(__file__).resolve().parent / 'core'))
+from business_http import latest
+from business_query import metadata
 
 
 def history_paths(c, relations):
