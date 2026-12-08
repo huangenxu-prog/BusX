@@ -97,6 +97,7 @@ final class StationBoardStore: ObservableObject {
     @Published private(set) var status = "等一下下"
     @Published private(set) var nearby: [TransitAPI.NearbyStop] = []
     @Published private(set) var selectedID: String?
+    @Published private(set) var noNearbyFix: CLLocation?
     @Published private(set) var revision = 0
     private var manualID: String?
     private var platformChoices: [TransitAPI.NearbyStop] = []
@@ -217,6 +218,7 @@ final class StationBoardStore: ObservableObject {
 
     func select(_ id: String?) {
         manualID = id
+        noNearbyFix = nil
         revision += 1
     }
 
@@ -329,6 +331,7 @@ final class StationBoardStore: ObservableObject {
     func run(location: CLLocation?, live: LiveSampleStore) async {
         let id = UUID()
         token = id
+        noNearbyFix = nil
         publish(Date())
         guard let location, location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 1500 else {
             nearby = []; selectedID = nil; stationTitle = "等定位"
@@ -353,7 +356,12 @@ final class StationBoardStore: ObservableObject {
             guard let anchor = candidates.first(where: { $0.id == manualID }) ??
                     platformChoices.first(where: { $0.id == manualID }) ?? candidates.first,
                   let physical = anchor.physicalStId else {
-                stationTitle = "旁边没公交站"; status = "哈哈哈，查不到"; selectedID = nil; return
+                // Successful empty nearby result is an explicit directory fallback, not a network error.
+                setRows([]); snapshots = [:]; failures = []; routes = []
+                nearby = []; platformChoices = []; oppositeIDs = []; manualID = nil
+                stationTitle = "旁边没公交站"; status = "附近暂无站台"; selectedID = nil
+                noNearbyFix = location
+                return
             }
             let detail = try await api.stopDetail(physicalID: physical, namesakeID: api.fusionMode ? anchor.namesakeStId : nil)
             try Task.checkCancellation()
