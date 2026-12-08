@@ -106,6 +106,13 @@ final class StationBoardStore: ObservableObject {
         guard let d = nearby.first(where: { $0.id == selectedID })?.distance, d.isFinite, d >= 0 else { return "等等噶" }
         return "离侬大概 \(Int(d.rounded())) 米"
     }
+    static func estimateFallback(fix: CLLocation?, emptyFix: CLLocation?, locationStatus: String) -> Bool {
+        if let fix, let emptyFix, fix.distance(from: emptyFix) < 35 { return true }
+        if fix == nil {
+            return ["要同意定位", "定位用勿来", "定位失败啦！"].contains(locationStatus)
+        }
+        return false
+    }
     func isOpposite(_ stop: TransitAPI.NearbyStop) -> Bool {
         oppositeIDs.contains(stop.id)
     }
