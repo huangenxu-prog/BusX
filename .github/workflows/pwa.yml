@@ -1,0 +1,25 @@
+name: BusX PWA checks
+on:
+  push:
+    branches: [rebuild/pwa]
+    paths: ['pwa/**', '.github/workflows/pwa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: pwa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check app.js && node --check api.js && node --check sw.js && python3 -m py_compile deploy.py
+      - run: npm test
+      - run: npm install --no-save --no-package-lock playwright@1.51.1
+      - run: npx playwright install --with-deps webkit
+      - run: npm run test:browser

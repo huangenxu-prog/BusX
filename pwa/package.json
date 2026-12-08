@@ -1,0 +1,9 @@
+{
+  "name": "busx-pwa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test-api.mjs",
+    "test:browser": "node test-browser.mjs"
+  }
+}
