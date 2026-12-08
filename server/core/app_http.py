@@ -6,6 +6,7 @@ import datetime as dt
 import http.client
 import json
 import math
+import os
 import re
 import sqlite3
 import threading
@@ -128,9 +129,28 @@ def combined(keys,historical,live):
     return out
 
 def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE),estimate_file=None):
+    estimate_lock=threading.Lock()
+    estimate_cache=None
+    def estimate_snapshot():
+        nonlocal estimate_cache
+        with estimate_lock:
+            path=Path(estimate_file)
+            with path.open("rb") as f:
+                stat=os.fstat(f.fileno())
+                key=(stat.st_ino,stat.st_size,stat.st_mtime_ns)
+                if estimate_cache and estimate_cache[0]==key:return estimate_cache[1:]
+                raw=f.read(ESTIMATE_MAX_BYTES+1)
+            if len(raw)>ESTIMATE_MAX_BYTES:raise ValueError("estimate file size")
+            snap=json.loads(raw)
+            if snap.get("schema")!=1 or snap.get("is_realtime") is not False or snap.get("source")!="matched_historical_observations":raise ValueError("estimate schema")
+            coverage={k:snap[k] for k in ("schema","service_date","bounds")}
+            estimate_cache=(key,raw,coverage)
+            return raw,coverage
     class Handler(BaseHTTPRequestHandler):
         def reply(self,code,body):
             raw=json.dumps(body,ensure_ascii=False).encode()
+            self.reply_raw(code,raw)
+        def reply_raw(self,code,raw):
             self.send_response(code)
             self.send_header("Content-Type","application/json; charset=utf-8")
             self.send_header("Cache-Control","no-store")
@@ -143,16 +163,12 @@ def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE),estimate_file
                 if u.path in ("/v1/app/estimate-coverage","/v1/app/estimates/daily") and not q:
                     if estimate_file is None:
                         self.reply(404,{"status":"estimate_not_configured"});return
-                    with Path(estimate_file).open("rb") as f:
-                        raw=f.read(ESTIMATE_MAX_BYTES+1)
-                    if len(raw)>ESTIMATE_MAX_BYTES:raise ValueError("estimate file size")
-                    snapshot=json.loads(raw)
-                    if snapshot.get("schema")!=1 or snapshot.get("is_realtime") is not False or snapshot.get("source")!="matched_historical_observations":raise ValueError("estimate schema")
+                    raw,coverage=estimate_snapshot()
                     if u.path.endswith("estimate-coverage"):
-                        self.reply(200,{k:snapshot[k] for k in ("schema","service_date","bounds")});return
-                    if snapshot["service_date"]!=clock().astimezone(ZONE).date().isoformat():
+                        self.reply(200,coverage);return
+                    if coverage["service_date"]!=clock().astimezone(ZONE).date().isoformat():
                         self.reply(404,{"status":"estimate_day_unavailable"});return
-                    self.reply(200,snapshot);return
+                    self.reply_raw(200,raw);return
                 if u.path=="/v1/app/status" and not q:
                     _,run,_,counts,stops=catalogue.snapshot()
                     self.reply(200,{"status":"candidate_only","run_id":run,"counts":counts,"matched_stop_occurrences":stops,"publication":"disabled"})
