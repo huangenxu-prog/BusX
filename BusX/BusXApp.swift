@@ -163,12 +163,8 @@ struct RootView: View {
 
     private var useEstimateMode: Bool {
         if estimates.outside(location.fix) { return true }
-        if let fix = location.fix, let empty = board.noNearbyFix,
-           fix.distance(from: empty) < 35 { return true }
-        if location.fix == nil {
-            return ["要同意定位", "定位用勿来", "定位失败啦！"].contains(location.status)
-        }
-        return false
+        return StationBoardStore.estimateFallback(fix: location.fix, emptyFix: board.noNearbyFix,
+                                                  locationStatus: location.status)
     }
 
     var body: some View {
