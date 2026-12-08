@@ -4,7 +4,8 @@ const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const safe=x=>esc(x||"—");
 const read=(k,defaultValue)=>{try{const x=JSON.parse(localStorage.getItem("busx-pwa-"+k));return Array.isArray(x)?x:defaultValue}catch{return defaultValue}};
 function save(k,v){try{localStorage.setItem("busx-pwa-"+k,JSON.stringify(v));return true}catch{return false}}
-const state={tab:"home",view:"home",stack:[],nearby:[],station:null,rows:[],snapshots:new Map(),saved:read("stations",[]),rides:read("rides",[]),history:read("history",[]),message:"定位不到你",loading:false,fix:null,detail:null,group:null,selected:null,vehicle:null,origin:null,originError:false,search:"",results:null,searchError:false};
+const rememberedStation=()=>read("last-station",[]).find(s=>s&&validID(s.id)&&typeof s.name==="string")||null;
+const state={tab:"home",view:"home",stack:[],nearby:[],station:null,rows:[],snapshots:new Map(),saved:read("stations",[]),rides:read("rides",[]),history:read("history",[]),message:"定位不到你",loading:false,fix:null,detail:null,group:null,selected:null,vehicle:null,origin:null,originError:false,search:"",results:null,searchError:false,locationDenied:false};
 let generation=0,controller=new AbortController(),pollBusy=false,watch=null,searchTimer,gesture=null;
 const newTask=()=>{controller.abort();controller=new AbortController();generation++;pollBusy=false;return {gen:generation,signal:controller.signal}};
 const active=t=>t.gen===generation&&!t.signal.aborted;
@@ -15,7 +16,7 @@ const label={home:"首页",search:"查询",follow:"关注"};
 const titleName=x=>{const m=String(x??"").match(/^([A-Za-z]*[0-9]+[A-Za-z]*)([（(].*)?$/);return m?m[1]+"路"+(m[2]||""):String(x??"")};
 const orderRows=rows=>[...rows].sort((a,b)=>String(a.name).localeCompare(String(b.name),"zh-CN",{numeric:true})||String(a.segment_id).localeCompare(String(b.segment_id)));
 function renderTabs(){tabs.hidden=state.stack.length>0;tabs.innerHTML=Object.keys(label).map(k=>'<button class="tab '+(state.tab===k?"active":"")+'" data-tab="'+k+'" aria-current="'+(state.tab===k?"page":"false")+'"><svg viewBox="0 0 24 24" aria-hidden="true">'+icon[k]+'</svg>'+label[k]+'</button>').join("");tabs.querySelectorAll("button").forEach(b=>b.onclick=()=>switchTab(b.dataset.tab))}
-function header(title,tag="",home=false){return '<header class="header '+(home?"home-header":"")+'">'+(tag?'<div class="eyebrow">'+esc(tag)+'</div>':"")+'<h1 class="title">'+esc(title)+'</h1><div class="mark"></div><div class="seal" aria-hidden="true">绍<br>兴</div>'+(home?'<div class="header-row"><span class="pill">'+esc(state.station&&Number.isFinite(state.station.distance_m)?"离侬大概 "+Math.round(state.station.distance_m)+" 米":"等等噶")+'</span><button id="choose" class="link">换个车站 ›</button></div>':"")+'</header>'}
+function header(title,tag="",home=false){return '<header class="header '+(home?"home-header":"")+'">'+(tag?'<div class="eyebrow">'+esc(tag)+'</div>':"")+'<h1 class="title">'+esc(title)+'</h1><div class="mark"></div><div class="seal" aria-hidden="true">绍<br>兴</div>'+(home?'<div class="header-row"><span class="pill">'+esc(state.station&&Number.isFinite(state.station.distance_m)?"离侬大概 "+Math.round(state.station.distance_m)+" 米":state.station?"已选站台":"等等噶")+'</span><button id="choose" class="link">换个车站 ›</button></div>':"")+'</header>'}
 function subheader(t){return '<button class="back" id="back">‹ 返回</button>'+header(t)}
 function bind(id,fn){const el=document.getElementById(id);if(el)el.onclick=fn}
 function empty(t,action="",id="retry"){return '<div class="empty">'+esc(t)+(action?'<div><button class="link" id="'+id+'">'+esc(action)+'</button></div>':"")+'</div>'}
@@ -37,20 +38,32 @@ function updateMetrics(){
  }
 }
 function renderHome(){
- screen.innerHTML=header(state.station?.name|| (state.loading?"正在看附近站台":"等定位"),"⌖ 本站",true)+
- (state.rows.length?'<div class="cards">'+state.rows.map(r=>card(r,state.station.id)).join("")+'</div>':empty(state.message,"重新定位"))+
+ screen.innerHTML=header(state.station?.name|| (state.loading?"正在看附近站台":state.locationDenied?"选择本站":"等定位"),"⌖ 本站",true)+
+ (state.rows.length?'<div class="cards">'+state.rows.map(r=>card(r,state.station.id)).join("")+'</div>':empty(state.message,state.loading?"":state.station?"重新查询":"选择车站"))+
  (state.station?'<div class="status">'+esc(state.message)+' <button class="link" id="save-station">'+(isSavedStation(state.station.id)?"取消收藏本站":"收藏本站")+'</button></div>':"");
- bind("choose",showPicker);bind("retry",locate);bind("save-station",()=>toggleStation(state.station));
+ bind("choose",showPicker);bind("retry",()=>state.station?reloadStation():showPicker());bind("save-station",()=>toggleStation(state.station));
  screen.querySelectorAll("[data-card]").forEach(b=>b.onclick=()=>{const r=state.rows.find(x=>targetKey({segment_id:x.segment_id,position:x.position,station_id:state.station.id})===b.dataset.card);if(r)openDetail(r.segment_id,state.station.id,r.position)});
  updateMetrics();
 }
 function isSavedStation(id){return state.saved.some(s=>s.id===id)}
 function toggleStation(s){if(!s||!validID(s.id))return;const next=isSavedStation(s.id)?state.saved.filter(x=>x.id!==s.id):[...state.saved,{id:s.id,name:s.name}];if(!save("stations",next)){alert("收藏未能保存，请检查浏览器存储权限");return}state.saved=next;render()}
 function showPicker(){
- const all=[...state.nearby,...state.saved.filter(s=>!state.nearby.some(n=>n.id===s.id))];
- sheet.innerHTML='<div class="sheet-title">换个车站 <button class="link" id="close-picker">关掉</button></div><button class="row" id="nearest">自动选择最近车站</button>'+all.map((s,i)=>'<button class="row" data-near="'+i+'">'+esc(s.name)+(Number.isFinite(s.distance_m)?'<span class="sub">大概 '+Math.round(s.distance_m)+' 米</span>':"")+(s.id===state.station?.id?" ✓":"")+'</button>').join("")+(!all.length?empty("附近站台尚未找到"):"");
+ const all=[...new Map([...state.nearby,...state.saved,...(rememberedStation()?[rememberedStation()]:[])].filter(s=>s&&validID(s.id)).map(s=>[s.id,s])).values()];
+ let request=0;
+ sheet.innerHTML='<div class="sheet-title">换个车站 <button class="link" id="close-picker">关掉</button></div><button class="row" id="nearest">自动选择最近车站</button>'+all.map((s,i)=>'<button class="row" data-near="'+i+'">'+esc(s.name)+(Number.isFinite(s.distance_m)?'<span class="sub">大概 '+Math.round(s.distance_m)+' 米</span>':"")+(s.id===state.station?.id?" ✓":"")+'</button>').join("")+'<form class="search" id="station-search"><input id="station-query" type="search" autocomplete="off" placeholder="输入公交站名" aria-label="公交站名"><button class="link">查找</button></form><div id="station-results">'+(!all.length?empty("输入常坐的公交站名即可，不需要定位"):"")+'</div>';
  bind("close-picker",()=>dialog.close());bind("nearest",()=>{dialog.close();locate()});
- sheet.querySelectorAll("[data-near]").forEach(b=>b.onclick=()=>{dialog.close();openStation(all[Number(b.dataset.near)],true)});if(!dialog.open)dialog.showModal();
+ sheet.querySelectorAll("[data-near]").forEach(b=>b.onclick=()=>{dialog.close();openStation(all[Number(b.dataset.near)],true)});
+ document.getElementById("station-search").onsubmit=async e=>{
+  e.preventDefault();const q=document.getElementById("station-query").value.trim().slice(0,100),out=document.getElementById("station-results");if(!q){out.textContent="请输入站名";return}
+  const n=++request;out.textContent="正在查找…";
+  try{const data=await get("stations",{q,limit:50});if(!dialog.open||request!==n||!out.isConnected)return;
+   if(!Array.isArray(data.items))throw Error("invalid stations");
+   const rows=data.items.filter(x=>validID(x.id)&&typeof x.name==="string");
+   out.innerHTML=rows.length?rows.map((s,i)=>'<button class="row" data-found="'+i+'">'+esc(s.name)+' ›</button>').join("")+(rows.length===50?'<p class="secondary">结果较多，请输入更完整的站名。</p>':""):empty("没找到车站，请换个站名");
+   out.querySelectorAll("[data-found]").forEach(b=>b.onclick=()=>{dialog.close();openStation(rows[Number(b.dataset.found)],true)});
+  }catch{if(dialog.open&&request===n&&out.isConnected)out.textContent="查找失败，请重试"}
+ };
+ if(!dialog.open)dialog.showModal();
 }
 async function loadNearby(fix,task){
  const r=await get("stops/nearby",{lat:fix.latitude.toFixed(4),lng:fix.longitude.toFixed(4),limit:10,radius:1500},task.signal);
@@ -58,21 +71,26 @@ async function loadNearby(fix,task){
  return r.items.filter(s=>validID(s.id)&&typeof s.name==="string"&&Number.isFinite(s.distance_m)&&s.distance_m>=0&&s.distance_m<=1500).sort((a,b)=>a.distance_m-b.distance_m)
 }
 function stopLocation(){if(watch!==null){navigator.geolocation?.clearWatch(watch);watch=null}}
+function locationFallback(t,message,denied=false){
+ if(!active(t))return;state.loading=false;state.locationDenied=denied;
+ const last=rememberedStation();if(last){openStation(last,true);return}
+ state.message=message;render();
+}
 function locate(){
  if(state.tab!=="home")switchTab("home",false);state.view="home";state.stack=[];const t=newTask();
  state.station=null;state.rows=[];state.snapshots.clear();state.nearby=[];state.loading=true;state.message="稍微等些，马上就好！";render();
  stopLocation();
- if(!navigator.geolocation){state.loading=false;state.message="浏览器无法定位，请在查询页查找站台";render();return}
+ if(!navigator.geolocation){locationFallback(t,"不用定位，点下面选择车站即可",true);return}
  navigator.geolocation.getCurrentPosition(async p=>{
   if(!active(t))return;
   try{
    const f=p.coords;if(!Number.isFinite(f.latitude)||!Number.isFinite(f.longitude)||!Number.isFinite(f.accuracy)||f.accuracy<0||f.accuracy>1500||Date.now()-p.timestamp>180000)throw Error("invalid location");
    state.fix={latitude:f.latitude,longitude:f.longitude,accuracy:f.accuracy};state.nearby=await loadNearby(state.fix,t);
    if(!active(t))return;
-   if(!state.nearby.length){state.loading=false;state.message="哈哈哈，查不到附近公交站";render();return}
+   if(!state.nearby.length){locationFallback(t,"附近没有找到公交站，请选择车站");return}
    await openStation(state.nearby[0],true)
-  }catch(e){if(active(t)){state.loading=false;state.message="附近站台暂时查不到，请重新定位";render()}}
- },()=>{if(active(t)){state.loading=false;state.message="定位失败啦！请允许定位，或在查询页找站台";render()}},{enableHighAccuracy:true,timeout:15000,maximumAge:0})
+  }catch(e){locationFallback(t,"附近站台暂时查不到，请选择车站")}
+ },e=>{locationFallback(t,e?.code===1?"不用定位，选择一次车站，以后打开直接看公交":"定位失败啦！也可以直接选择车站",e?.code===1)},{enableHighAccuracy:true,timeout:15000,maximumAge:0})
 }
 async function openStation(s,home=false){
  if(!validID(s?.id))return;
@@ -81,6 +99,10 @@ async function openStation(s,home=false){
  try{const data=await stationRoutes(s.id,t.signal);if(!active(t))return;
  state.station={...s,...data.station};const keys=new Set(),rows=[];
  for(const r of orderRows(data.items)){const k=targetKey({...r,station_id:s.id});if(!keys.has(k)){keys.add(k);rows.push(r)}}
+ if(home){
+  save("last-station",[{id:data.station.id,name:data.station.name}]);state.locationDenied=false;
+  const u=new URL(location.href);u.searchParams.set("station",data.station.id);history.replaceState(history.state,"",u);
+ }
  state.rows=rows;state.message=rows.length?"本站 "+new Set(rows.map(x=>x.line_id)).size+" 条线路 · 公交到站参考":"本站线路尚未覆盖";state.loading=false;render();await refresh()
  }catch(e){if(active(t)){state.loading=false;state.message="本站数据更新失败，请重试";render()}}
 }
@@ -107,7 +129,7 @@ function restore(){
 window.addEventListener("popstate",()=>{if(state.stack.length)restore()});
 function switchTab(tab,auto=true){
  if(state.stack.length)return;newTask();state.tab=tab;state.view=tab;state.snapshots.clear();render();
- if(tab==="home"&&auto){if(state.station)loadCurrentStation(state.station);else locate()}
+ if(tab==="home"&&auto){if(state.station)loadCurrentStation(state.station);else {const last=rememberedStation();if(last)openStation(last,true);else if(!state.locationDenied)locate();else render()}}
 }
 function renderSearch(){
  screen.innerHTML=header("查询")+'<form class="search" id="search-form"><input id="query" type="search" autocomplete="off" placeholder="公交线路、站点" value="'+esc(state.search)+'"><button class="link">查询</button></form>'+
@@ -214,9 +236,15 @@ async function refresh(){
 }
 screen.addEventListener("touchstart",e=>{gesture=screen.scrollTop===0?e.touches[0].clientY:null},{passive:true});
 screen.addEventListener("touchend",e=>{if(gesture!==null&&e.changedTouches[0].clientY-gesture>70&&["home","stop","detail"].includes(state.view)){if(state.view==="detail"){state.snapshots.clear();state.vehicle=null;refresh()}else if(state.station)reloadStation();else locate()}gesture=null},{passive:true});
-document.addEventListener("visibilitychange",()=>{if(document.hidden){newTask();state.snapshots.clear();state.vehicle=null;updateMetrics()}else{state.snapshots.clear();state.vehicle=null;updateMetrics();if(state.view==="home"&&!state.station)locate();else refresh()}});
+document.addEventListener("visibilitychange",()=>{if(document.hidden){newTask();state.snapshots.clear();state.vehicle=null;updateMetrics()}else{state.snapshots.clear();state.vehicle=null;updateMetrics();if(state.view==="home"&&!state.station&&!state.locationDenied)startHome();else if(state.view==="home"&&state.station&&!state.rows.length)reloadStation();else refresh()}});
 window.addEventListener("offline",()=>{newTask();state.snapshots.clear();state.vehicle=null;updateMetrics();if(!state.rows.length&&state.view==="home"){state.message="网络未连接，请检查网络";render()}});
-window.addEventListener("online",()=>{if(state.view==="home"&&!state.station)locate();else refresh()});
+window.addEventListener("online",()=>{if(state.view==="home"&&!state.station&&!state.locationDenied)startHome();else if(state.view==="home"&&state.station&&!state.rows.length)reloadStation();else refresh()});
 setInterval(updateMetrics,1000);setInterval(refresh,20000);
 if("serviceWorker" in navigator)navigator.serviceWorker.register("/sw.js").catch(()=>{});
-render();locate();
+function startHome(){
+ const id=new URL(location.href).searchParams.get("station"),last=rememberedStation();
+ if(validID(id)){openStation(last?.id===id?last:{id,name:"正在查询本站"},true);return}
+ if(last){openStation(last,true);return}
+ if(!state.locationDenied)locate();
+}
+render();startHome();
