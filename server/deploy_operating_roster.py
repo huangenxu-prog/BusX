@@ -97,7 +97,12 @@ def verify():
         if len(items)<100:break
     else:raise ValueError("pagination did not terminate")
     if ids&hidden:raise ValueError("hidden directions leaked into listing")
-    if not ids:raise ValueError("empty public listing")
+    with sqlite3.connect(DB.as_uri()+"?mode=ro",uri=True) as c:
+        expected={str(r[0]) for r in c.execute("SELECT s.id FROM busx_segments s JOIN busx_lines l ON l.id=s.line_id")}
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='busx_retired_segments'").fetchone():
+            expected-={str(r[0]) for r in c.execute("SELECT id FROM busx_retired_segments")}
+    expected-=hidden
+    if not ids or ids!=expected:raise ValueError("public listing differs from expected roster: "+str((len(ids),len(expected))))
     print("ROSTER_HTTP_OK visible_directions="+str(len(ids))+" hidden="+str(len(hidden)),flush=True)
 
 def remove_units():
@@ -116,6 +121,7 @@ def main():
     if a.rollback:
         if not DROP.is_file():p.error("no roster deployment")
         remove_units()
+        if STATE.exists():STATE.rename(ROOT/("rolled-back-"+str(time.time_ns())+".json"))
         print("ROSTER_ROLLBACK_OK",flush=True)
         return
     if not a.report or not a.report.is_file():p.error("review report required")
