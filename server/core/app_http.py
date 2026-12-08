@@ -18,6 +18,7 @@ from business_http import latest
 from business_query import metadata
 from segment_bridge import bridge
 from planned_origin import PlannedOrigins
+from remote_estimates import MAX_BYTES as ESTIMATE_MAX_BYTES
 
 TARGET=re.compile(r"(2026[A-Za-z0-9_-]+),([1-9][0-9]{0,2}),(2026[A-Za-z0-9_-]+)")
 RUN=re.compile(r"\d{4}-\d{2}-\d{2}-[a-f0-9]{32}")
@@ -126,7 +127,7 @@ def combined(keys,historical,live):
             out.append(dict(r,reference_mode=item["mode"],historical_reference=item["historical_reference"]))
     return out
 
-def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
+def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE),estimate_file=None):
     class Handler(BaseHTTPRequestHandler):
         def reply(self,code,body):
             raw=json.dumps(body,ensure_ascii=False).encode()
@@ -139,6 +140,19 @@ def handler(catalogue,live=None,clock=lambda:dt.datetime.now(ZONE)):
             try:
                 u=urlsplit(self.path)
                 q=parse_qs(u.query,keep_blank_values=True,strict_parsing=True,max_num_fields=11)
+                if u.path in ("/v1/app/estimate-coverage","/v1/app/estimates/daily") and not q:
+                    if estimate_file is None:
+                        self.reply(404,{"status":"estimate_not_configured"});return
+                    with Path(estimate_file).open("rb") as f:
+                        raw=f.read(ESTIMATE_MAX_BYTES+1)
+                    if len(raw)>ESTIMATE_MAX_BYTES:raise ValueError("estimate file size")
+                    snapshot=json.loads(raw)
+                    if snapshot.get("schema")!=1 or snapshot.get("is_realtime") is not False or snapshot.get("source")!="matched_historical_observations":raise ValueError("estimate schema")
+                    if u.path.endswith("estimate-coverage"):
+                        self.reply(200,{k:snapshot[k] for k in ("schema","service_date","bounds")});return
+                    if snapshot["service_date"]!=clock().astimezone(ZONE).date().isoformat():
+                        self.reply(404,{"status":"estimate_day_unavailable"});return
+                    self.reply(200,snapshot);return
                 if u.path=="/v1/app/status" and not q:
                     _,run,_,counts,stops=catalogue.snapshot()
                     self.reply(200,{"status":"candidate_only","run_id":run,"counts":counts,"matched_stop_occurrences":stops,"publication":"disabled"})
@@ -205,11 +219,12 @@ def main():
     p.add_argument("--live-port",type=int)
     p.add_argument("--multi-day",action="store_true",help="use prior seven days of matched official observations")
     p.add_argument("--origin-index",type=Path,help="audited historical plan index; origin_day only")
+    p.add_argument("--estimate-file",type=Path,help="optional daily historical estimate JSON; never calls live source")
     a=p.parse_args()
     if not 1024<=a.port<=65535 or (a.live_port is not None and (not 1024<=a.live_port<=65535 or a.port==a.live_port)):
         p.error("invalid port")
     c=Catalogue(a.business,a.analysis,a.legacy,multi_day=a.multi_day,origin_index=a.origin_index)
     # Load history lazily; missing or corrupt snapshots must not prevent startup.
     live=(lambda keys:fetch_live(a.live_port,keys)) if a.live_port else None
-    with ThreadingHTTPServer(("127.0.0.1",a.port),handler(c,live)) as server:server.serve_forever()
+    with ThreadingHTTPServer(("127.0.0.1",a.port),handler(c,live,estimate_file=a.estimate_file)) as server:server.serve_forever()
 if __name__=="__main__":main()
