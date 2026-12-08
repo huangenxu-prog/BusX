@@ -161,10 +161,23 @@ struct RootView: View {
         }
     }
 
+    private var useEstimateMode: Bool {
+        if estimates.outside(location.fix) { return true }
+        if let fix = location.fix, let empty = board.noNearbyFix,
+           fix.distance(from: empty) < 35 { return true }
+        if location.fix == nil {
+            return ["要同意定位", "定位用勿来", "定位失败啦！"].contains(location.status)
+        }
+        return false
+    }
+
     var body: some View {
         Group {
-            if estimates.outside(location.fix) {
-                RemoteEstimateHome(store: estimates, live: live)
+            if useEstimateMode {
+                RemoteEstimateHome(store: estimates, live: live, onRelocate: {
+                    board.select(nil)
+                    location.locate()
+                })
             } else {
                 localBody
             }
