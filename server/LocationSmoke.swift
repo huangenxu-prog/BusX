@@ -28,6 +28,12 @@ struct LocationSmoke {
         let far = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 31, longitude: 121), altitude: 0,
                              horizontalAccuracy: 30, verticalAccuracy: -1, timestamp: Date())
         precondition(LiveSampleStore.nearest(forward, from: far) == nil)
+        precondition(StationBoardStore.estimateFallback(fix: point, emptyFix: point, locationStatus: "定位成功"))
+        precondition(!StationBoardStore.estimateFallback(fix: far, emptyFix: point, locationStatus: "定位成功"))
+        precondition(!StationBoardStore.estimateFallback(fix: point, emptyFix: nil, locationStatus: "定位成功"))
+        precondition(StationBoardStore.estimateFallback(fix: nil, emptyFix: nil, locationStatus: "定位失败啦！"))
+        precondition(!StationBoardStore.estimateFallback(fix: nil, emptyFix: nil, locationStatus: "正在定位"))
+        print("PASS: no-station estimate fallback, relocation recovery, denied/failed location and pending fix")
         let inaccurate = CLLocation(coordinate: point.coordinate, altitude: 0, horizontalAccuracy: 2000,
                                     verticalAccuracy: -1, timestamp: Date())
         precondition(LiveSampleStore.nearest(forward, from: inaccurate) == nil)
