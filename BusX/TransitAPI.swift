@@ -273,7 +273,7 @@ struct TransitAPI {
         var id: String { sId }
     }
 
-    private func get<T: Decodable>(_ path: String, _ params: [String: String], repeated: [URLQueryItem] = []) async throws -> T {
+    func get<T: Decodable>(_ path: String, _ params: [String: String], repeated: [URLQueryItem] = [], maxBytes: Int = 4_000_000) async throws -> T {
         guard var url = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false) else {
             throw Failure.invalidEndpoint
         }
@@ -288,7 +288,7 @@ struct TransitAPI {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.invalidResponse }
         guard (200..<300).contains(http.statusCode) else { throw Failure.http(http.statusCode) }
-        guard data.count <= 4_000_000 else { throw Failure.oversizedResponse }
+        guard data.count <= maxBytes else { throw Failure.oversizedResponse }
         return try JSONDecoder().decode(T.self, from: data)
     }
 
