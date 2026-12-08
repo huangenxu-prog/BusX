@@ -31,6 +31,15 @@ def xy(lat,lon):
 def clock(s):
     return isinstance(s,str) and bool(re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?",s))
 
+def plan_clock(day,value):
+    if clock(value):return value
+    if not isinstance(value,str):return None
+    try:
+        t=dt.datetime.fromisoformat(value)
+        if t.tzinfo is None and t.date().isoformat()==day:return t.strftime("%H:%M:%S")
+    except ValueError:pass
+    return None
+
 def plans_for(c,line,seg,origin,destination,sequence):
     rows=list(c.execute("""SELECT id,origin_code,destination_code,origin_name,destination_name,status
         FROM dossiers WHERE line_id=? AND segment_id=?""",(line,seg)))
@@ -41,10 +50,14 @@ def plans_for(c,line,seg,origin,destination,sequence):
         dates=defaultdict(list)
         invalid=0
         for day,_,t in c.execute("SELECT service_date,ordinal,departure FROM plans WHERE dossier_id=? ORDER BY service_date,ordinal",(did,)):
-            if clock(t):dates[day].append(t)
+            v=plan_clock(day,t)
+            if v is not None:dates[day].append(v)
             else:invalid+=1
         item={"id":did,"status":status,"origin_code":o,"destination_code":d,"stops":len(stops),
-              "plan_dates":len(dates),"plan_records":sum(map(len,dates.values())),"invalid_records":invalid}
+              "plan_dates":len(dates),"plan_records":sum(map(len,dates.values())),"invalid_records":invalid,
+              "endpoint_names_match":bool(norm(on)==norm(origin) and norm(dn)==norm(destination)),
+              "exact_path_match":bool(sequence and tuple(str(s) for _,s,_ in stops)==sequence),
+              "endpoint_codes_match":bool(sequence and str(o)==sequence[0] and str(d)==sequence[-1])}
         result["candidate_dossiers"].append(item)
         if (len(sequence)>=2 and [p for p,_,_ in stops]==list(range(1,len(stops)+1))
             and tuple(str(s) for _,s,_ in stops)==sequence and str(o)==sequence[0] and str(d)==sequence[-1]
@@ -115,10 +128,18 @@ def main():
     p.add_argument("--roster",type=Path,default=Path("/opt/busx-display-roster/roster.json"))
     p.add_argument("--dossier",type=Path,default=ROOT/"route_dossiers_v13.sqlite3")
     p.add_argument("--estimates",type=Path,default=ROOT/"remote_estimates.json")
-    p.add_argument("--operating-audit",type=Path,required=True)
+    p.add_argument("--operating-audit",type=Path)
+    p.add_argument("--self-test",action="store_true")
     p.add_argument("--history-db",type=Path)
-    p.add_argument("--output",type=Path,required=True)
+    p.add_argument("--output",type=Path)
     a=p.parse_args()
+    if a.self_test:
+        assert plan_clock("2026-12-05","2026-12-05 06:30:00")=="06:30:00"
+        assert plan_clock("2026-12-05","06:30:00")=="06:30:00"
+        assert plan_clock("2026-12-05","2026-12-06 06:30:00") is None
+        assert plan_clock("2026-12-05","25:30") is None
+        print("PLAN_CLOCK_TEST_OK");return
+    if not a.output or not a.operating_audit:p.error("audit and output required")
     if a.output.suffix!=".json" or a.output.exists():p.error("new JSON output required")
     roster=json.loads(a.roster.read_text())
     if roster["schema"]!=1:raise ValueError("invalid roster")
