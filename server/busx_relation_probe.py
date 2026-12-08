@@ -11,7 +11,8 @@ import time
 from collections import Counter
 from pathlib import Path
 
-API="biz06003059gjcxlzdgx"
+COUNT_API="biz06003059gjcxlzdgx"
+API=COUNT_API+"fy"
 
 
 def adapter(source):
@@ -36,18 +37,34 @@ def records(result):
 
 def probe(call,targets):
     results=[];baseline=None
+    total=None
+    try:
+        count=call(COUNT_API)
+        total=int(count["count"])
+        if total<0:raise ValueError("invalid count")
+        print(json.dumps({"mode":"count","total_rows":total,"pages_at_100":(total+99)//100}),flush=True)
+    except Exception as exc:
+        print(json.dumps({"mode":"count","error_type":type(exc).__name__}),flush=True)
+    time.sleep(5)
     requests=[("baseline",None,{"pageNum":"1","pageSize":"100"})]
     for lid,seg in targets:
         requests.append(("pair_filter",(lid,seg),{"pageNum":"1","pageSize":"100","line_id":lid,"segmentid":seg}))
     for i,(mode,target,params) in enumerate(requests):
         if i:time.sleep(5)
         try:
-            rows=records(call(API,params))
+            raw=call(API,params)
+            if not isinstance(raw,list):
+                raise ValueError("pagination did not return list")
+            raw_keys=sorted(raw[0]) if raw and isinstance(raw[0],dict) else []
+            rows=[{str(k).lower():v for k,v in row.items()} for row in records(raw)]
             if rows and not {"line_id","segmentid","station_id","station_number"}.issubset(rows[0]):
-                raise ValueError("unexpected current relation schema")
+                result={"mode":mode,"target":target,"rows":len(rows),"raw_field_names":raw_keys,"error":"unexpected current relation schema"}
+                results.append(result);print(json.dumps(result,ensure_ascii=False),flush=True)
+                if mode=="baseline":break
+                continue
             pairs=Counter(pair(r) for r in rows)
             result={"mode":mode,"target":target,"rows":len(rows),
-                    "field_names":sorted(rows[0]) if rows else [],
+                    "field_names":raw_keys,
                     "returned_pairs":[[list(k),v] for k,v in pairs.most_common(12)]}
             if mode=="baseline":
                 baseline=rows
@@ -66,7 +83,7 @@ def probe(call,targets):
     probes=[r for r in results if r.get("mode")=="pair_filter"]
     supported=len(probes)==len(targets) and all(r.get("all_rows_match") and not r.get("same_as_baseline") for r in probes)
     return {"interface":API,"filter_behavior":"observed_on_test_pages" if supported else "not_established",
-            "complete_target_coverage":False,"results":results}
+            "total_rows":total,"complete_target_coverage":False,"results":results}
 
 
 def main():
