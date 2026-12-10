@@ -74,6 +74,23 @@ def collect(legacy,wanted):
     for key,cs in xy.items():other_xy[key[2]].update(cs)
     return names,xy,master_names,master_xy,other_names,other_xy
 
+def compare_prior(prior, observed):
+    # A shorter same-endpoint path that is an ordered subsequence is
+    # compatible with an insertion of stops, not proof of a new revision.
+    # Extra historical stations, reversed order or different endpoints
+    # remain a conflict; do not fill the canonical stops table.
+    if not prior:
+        return "no_prior_path"
+    if prior == {observed}:
+        return "exact_prior_match"
+    for old in prior:
+        if len(old)<2 or old[0]!=observed[0] or old[-1]!=observed[-1]:
+            return "prior_path_conflict"
+        it=iter(observed)
+        if not all(any(p==q for q in it) for p in old):
+            return "prior_path_conflict"
+    return "observed_extension_review"
+
 def test():
     a=(30.0,120.0);b=(30.0001,120.0);c=(30.01,120.0)
     assert label({"甲"},{"甲"},set())[0]=="甲"
@@ -83,6 +100,13 @@ def test():
     assert location({a,c},{a},set())[0]==[]
     assert location(set(),set(),{b})[0]==[b]
     assert location(set(),set(),set())[0]==[]
+    seq=("a","b","x","c")
+    assert compare_prior(set(),seq)=="no_prior_path"
+    assert compare_prior({seq},seq)=="exact_prior_match"
+    assert compare_prior({("a","b","c"),seq},seq)=="observed_extension_review"
+    assert compare_prior({("a","x","b","c")},seq)=="prior_path_conflict"
+    assert compare_prior({("a","b","y","c")},seq)=="prior_path_conflict"
+    assert compare_prior({("b","c")},seq)=="prior_path_conflict"
     print("V20_TEST_OK",flush=True)
 
 def main():
@@ -143,8 +167,25 @@ def main():
                         info=json.loads(raw)
                         prior={tuple(v) for v in info.get("path_sources",{}).values() if v}
                         prior.update(tuple(v) for v in info.get("supplementary_path_candidates",{}).values() if v)
-                        if prior and prior!={seq}:raise ValueError("prior path conflicts")
+                        comparison=compare_prior(prior,seq)
+                        comparison_report={"classification":comparison,
+                            "observed_path":list(seq),
+                            "prior_paths":[{"stations":list(p),
+                                "missing_from_observed":[x for x in p if x not in seq],
+                                "new_in_observed":[x for x in seq if x not in p]}
+                                for p in sorted(prior)]}
+                        if comparison=="prior_path_conflict":
+                            # Preserve the entire dossier unchanged. A data
+                            # conflict is a per-target outcome, not a batch error.
+                            counts[comparison]+=1
+                            results.append({"id":did,"segment_id":seg,"result":comparison,
+                                "prior_comparison":comparison_report})
+                            print("V20",did,comparison,json.dumps(comparison_report,ensure_ascii=False),flush=True)
+                            continue
                         stops=[];reviews=[];flags=set()
+                        if comparison=="observed_extension_review":
+                            flags.add("v20_prior_path_extension_review")
+                        print("V20_PRIOR",did,json.dumps(comparison_report,ensure_ascii=False),flush=True)
                         for i,(s,q) in enumerate(zip(seq,dual),1):
                             key=(lid,seg,s)
                             n,nreason=label(names[key],mn[s],on[s])
@@ -176,7 +217,7 @@ def main():
                         status="filled_needs_review" if complete else "incomplete"
                         result="restored_candidate" if complete else "path_restored_metadata_review"
                         db.executemany("INSERT INTO stops(dossier_id,position,station_id,name,coordinates) VALUES(?,?,?,?,?)",stops)
-                        info.update(status=status,issues=sorted(issues),v20_evidence={"v19_path":c,"station_metadata_reviews":reviews})
+                        info.update(status=status,issues=sorted(issues),v20_evidence={"v19_path":c,"prior_comparison":comparison_report,"station_metadata_reviews":reviews})
                         db.execute("UPDATE dossiers SET status=?,evidence=? WHERE id=?",(status,json.dumps(info,ensure_ascii=False),did))
                         db.execute("DELETE FROM pending WHERE dossier_id=?",(did,))
                         db.executemany("INSERT INTO pending(dossier_id,reason) VALUES(?,?)",((did,r) for r in sorted(issues)))
@@ -186,7 +227,7 @@ def main():
                         item={"id":did,"segment_id":seg,"stations":len(stops),"result":result,
                               "missing_names":sum(s[3] is None for s in stops),
                               "missing_or_conflicting_coordinates":sum(not json.loads(s[4]) for s in stops),
-                              "metadata_reviews":reviews}
+                              "metadata_reviews":reviews,"prior_comparison":comparison_report}
                         results.append(item)
                         print("V20",did,result,"stops",len(stops),"metadata_reviews",len(reviews),flush=True)
                         for r in reviews:print(json.dumps(r,ensure_ascii=False),flush=True)
