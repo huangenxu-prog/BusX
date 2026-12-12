@@ -1,6 +1,6 @@
 # 我爱绍兴 PWA
 
-独立的静态网页前端，复用 BusX 既有 /busx/v1 API。此分支不修改 iOS App，不触发 IPA 构建。UI 使用当前 SwiftUI 的设计色值、字号、布局和原始 1024 PNG 图标。无登录、无外部 JS/CSS/CDN，收藏保存在浏览器本地。API 不进入 Service Worker 缓存。
+独立的静态网页前端，复用 BusX 既有 /busx/v1 API。此分支不修改 iOS App，不触发 IPA 构建。UI 使用当前 SwiftUI 的设计色值、字号、布局和原始 1024 PNG 图标。无登录、无外部 JS/CSS/CDN，收藏保存在浏览器本地。API 不进入 Service Worker 缓存。首页卡片布局不变。站台确认后，线路及实时车辆由车来了提供；仅在没有可用实时到站时间时展示精确匹配的官方历史估时（参考到站），不把估时冒充车辆。已有站台 URL 与收藏保留。
 
 ## 部署（仅 Vultr 45.32.66.185）
 在已有 Caddy、证书和 m.artfish.top:8443 测试站点的服务器运行：
@@ -21,7 +21,7 @@ sudo python3 pwa/deploy.py
 cd /opt/busx-pwa && git pull --ff-only && sudo python3 pwa/deploy.py
 ```
 
-若首次指定了不同上游，更新时沿用相同 --upstream 参数。
+若首次指定了不同上游，更新时沿用相同 --upstream 参数。新版本需由本站 Caddy 通过同源 HTTPS 转发四个只读 `/transit/v1/` 路径；不更新公交后端。在测试站部署前可加 `--check-only`，验证上游及现有 Caddy 配置。脚本只认 `m.artfish.top:8443`，不能用来盲改家用站点。
 
 ## 回滚
 

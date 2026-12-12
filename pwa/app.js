@@ -1,4 +1,4 @@
-import {get,pages,stationRoutes,routeDetail,arrivals,vehicles,originReference,targetValid,targetKey,current,dateKey,validID} from "./api.js";
+import {get,pages,stationRoutes,routeDetail,arrivals,vehicles,originReference,targetValid,targetKey,current,dateKey,validID,displaySourceStation} from "./api.js";
 const screen=document.querySelector("#screen"),tabs=document.querySelector("#tabs"),dialog=document.querySelector("#picker"),sheet=document.querySelector("#picker-content");
 const esc=x=>String(x??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safe=x=>esc(x||"—");
@@ -33,7 +33,7 @@ function updateMetrics(){
  if(state.view==="detail"){
   const fresh=state.vehicle&&state.vehicle.expires>Date.now(),orders=fresh?state.vehicle.orders:[];
   for(const e of screen.querySelectorAll("[data-bus-order]"))e.textContent=orders.includes(Number(e.dataset.busOrder))?"公交车":"";
-  const v=document.getElementById("vehicle-status");if(v)v.textContent=orders.length?"车辆位置参考":"暂无有效车辆位置";
+  const v=document.getElementById("vehicle-status");if(v)v.textContent=orders.length?"车来了实时车辆":"暂无有效车辆位置";
   const o=document.getElementById("origin-ref");if(o&&state.origin&&state.origin.date!==dateKey())o.textContent="参考日期已过期，请刷新";
  }
 }
@@ -42,7 +42,7 @@ function renderHome(){
  (state.rows.length?'<div class="cards">'+state.rows.map(r=>card(r,state.station.id)).join("")+'</div>':empty(state.message,state.loading?"":state.station?"重新查询":"选择车站"))+
  (state.station?'<div class="status">'+esc(state.message)+' <button class="link" id="save-station">'+(isSavedStation(state.station.id)?"取消收藏本站":"收藏本站")+'</button></div>':"");
  bind("choose",showPicker);bind("retry",()=>state.station?reloadStation():showPicker());bind("save-station",()=>toggleStation(state.station));
- screen.querySelectorAll("[data-card]").forEach(b=>b.onclick=()=>{const r=state.rows.find(x=>targetKey({segment_id:x.segment_id,position:x.position,station_id:state.station.id})===b.dataset.card);if(r)openDetail(r.segment_id,state.station.id,r.position)});
+ screen.querySelectorAll("[data-card]").forEach(b=>b.onclick=()=>{const r=state.rows.find(x=>targetKey({segment_id:x.segment_id,position:x.position,station_id:state.station.id})===b.dataset.card);if(r)openDetail(r.segment_id,displaySourceStation(r.source_station)||state.station.id,r.position)});
  updateMetrics();
 }
 function isSavedStation(id){return state.saved.some(s=>s.id===id)}
@@ -103,20 +103,20 @@ async function openStation(s,home=false){
   save("last-station",[{id:data.station.id,name:data.station.name}]);state.locationDenied=false;
   const u=new URL(location.href);u.searchParams.set("station",data.station.id);history.replaceState(history.state,"",u);
  }
- state.rows=rows;state.message=rows.length?"本站 "+new Set(rows.map(x=>x.line_id)).size+" 条线路 · 公交到站参考":"本站线路尚未覆盖";state.loading=false;render();await refresh()
+ state.rows=rows;state.message=rows.length?"本站 "+new Set(rows.map(x=>x.line_id)).size+" 条线路 · 车来了":"车来了未返回本站线路";state.loading=false;render();await refresh()
  }catch(e){if(active(t)){state.loading=false;state.message="本站数据更新失败，请重试";render()}}
 }
 function renderStop(){
  screen.innerHTML=subheader(state.station?.name||"站点详情")+'<div class="status">'+esc(state.message)+' <button class="link" id="save-station">'+(isSavedStation(state.station?.id)?"取消收藏本站":"收藏本站")+'</button></div>'+
  (state.rows.length?'<div class="cards">'+state.rows.map(r=>card(r,state.station.id)).join("")+'</div>':empty(state.message,"重新查询"));
  bind("back",back);bind("save-station",()=>toggleStation(state.station));bind("retry",()=>reloadStation());
- screen.querySelectorAll("[data-card]").forEach(b=>b.onclick=()=>{const r=state.rows.find(x=>targetKey({...x,station_id:state.station.id})===b.dataset.card);if(r)openDetail(r.segment_id,state.station.id,r.position)});
+ screen.querySelectorAll("[data-card]").forEach(b=>b.onclick=()=>{const r=state.rows.find(x=>targetKey({...x,station_id:state.station.id})===b.dataset.card);if(r)openDetail(r.segment_id,displaySourceStation(r.source_station)||state.station.id,r.position)});
  updateMetrics()
 }
 function reloadStation(){const s=state.station;if(s)loadCurrentStation(s)}
 async function loadCurrentStation(s){
  const t=newTask();state.rows=[];state.snapshots.clear();state.loading=true;state.message="正在看本站公交";render();
- try{const d=await stationRoutes(s.id,t.signal);if(!active(t))return;state.station={...s,...d.station};state.rows=orderRows(d.items);state.loading=false;state.message=state.rows.length?"本站公交 · 到站参考":"本站线路尚未覆盖";render();await refresh()}catch{if(active(t)){state.loading=false;state.message="本站数据更新失败";render()}}
+ try{const d=await stationRoutes(s.id,t.signal);if(!active(t))return;state.station={...s,...d.station};state.rows=orderRows(d.items);state.loading=false;state.message=state.rows.length?"本站公交 · 车来了":"车来了未返回本站线路";render();await refresh()}catch{if(active(t)){state.loading=false;state.message="本站数据更新失败";render()}}
 }
 function push(view,params){
  state.stack.push({view:state.view,station:state.station,rows:state.rows,detail:state.detail,group:state.group,selected:state.selected,origin:state.origin,message:state.message,results:state.results,search:state.search});
@@ -217,7 +217,7 @@ async function refresh(){
  if(document.hidden||pollBusy||!navigator.onLine)return;
  if(!["home","stop","detail"].includes(state.view))return;
  const t={gen:generation,signal:controller.signal};pollBusy=true;
- const targets=state.view==="detail"?(targetValid(state.selected)?[state.selected]:[]):state.rows.map(r=>({segment_id:r.segment_id,position:r.position,station_id:state.station?.id})).filter(targetValid);
+ const targets=state.view==="detail"?(targetValid(state.selected)?[state.selected]:[]):state.rows.map(r=>({segment_id:r.segment_id,position:r.position,station_id:state.station?.id,source_station:r.source_station})).filter(targetValid);
  try{
   for(let i=0;i<targets.length;i+=5){
    if(!active(t)||document.hidden)return;

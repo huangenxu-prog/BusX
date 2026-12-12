@@ -25,6 +25,7 @@ CURRENT=ROOT/"current"
 JOURNAL=ROOT/"last-deploy.json"
 ASSETS=("index.html","app.css","app.js","api.js","sw.js","manifest.webmanifest","hills.svg","icon.png")
 SRC=Path(__file__).resolve().parent
+CHELAILE_CHECK="/transit/v1/stops/nearby?city_id=044&lat=29.99&lng=120.58&limit=1"
 
 def run(*args):
     return subprocess.check_output(args,text=True).strip()
@@ -56,6 +57,9 @@ def upstream_check(base):
         with opener.open(base+"/busx/v1/"+path,timeout=20) as r:
             if r.geturl()!=base+"/busx/v1/"+path:raise ValueError("unexpected upstream redirect")
             return json.load(r)
+    with opener.open(base+CHELAILE_CHECK,timeout=10) as r:
+        if r.geturl()!=base+CHELAILE_CHECK or not isinstance(json.load(r).get("stops"),list):
+            raise ValueError("Chelaile upstream contract not available")
     health=get("health")
     if health.get("status")!="ok":raise ValueError("upstream health failed")
     lines=get("lines?limit=1&include_segments=1")
@@ -93,6 +97,23 @@ handle @busx_api {
         }
     }
 }
+@chelaile_api {
+    method GET
+    path /transit/v1/stops/nearby /transit/v1/stops/detail /transit/v1/lines/detail /transit/v1/lines/refresh
+}
+handle @chelaile_api {
+    reverse_proxy """+base+""" {
+        header_up Host """+host+"""
+        header_down Cache-Control "no-store"
+        transport http {
+            dial_timeout 6s
+            response_header_timeout 7s
+        }
+    }
+}
+handle /transit/* {
+    respond 404
+}
 handle /busx/* {
     respond 404
 }
@@ -122,6 +143,7 @@ def smoke():
     if h.get("status")!="ok":raise ValueError("API health failed")
     lines=json.loads(local("/busx/v1/lines?limit=1&include_segments=1"))
     if not lines.get("items"):raise ValueError("API catalogue empty")
+    if not isinstance(json.loads(local(CHELAILE_CHECK)).get("stops"),list):raise ValueError("Chelaile proxy smoke failed")
     print("PWA_HTTPS_API_SMOKE_OK",flush=True)
 def restore(j):
     backup=Path(j["backup"])
