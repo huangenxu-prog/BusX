@@ -54,7 +54,17 @@ let browser;try{
  await page.locator("#save-ride").click();await page.locator("#back").click();await page.locator("#back").click();
  await page.getByText("关注公交",{exact:true}).waitFor();
  await page.getByRole("button",{name:"查询",exact:true}).click();await page.locator("#query").fill("60");await page.locator("[data-group]").first().waitFor();await page.locator("[data-group]").first().click();await page.locator("[data-dir]").first().click();await page.getByText("途经站台（共 2 站）").waitFor();
- mode="stale";await page.reload();await page.locator(".card").first().waitFor();await page.getByText("暂无到站预测",{exact:true}).waitFor();assert.equal(await page.locator(".value.live").count(),0);
- mode="historical";await page.reload();await page.getByText("参考到站",{exact:true}).waitFor();assert.equal(await page.locator(".value.live").count(),0);
+ // Isolate each network scenario in a fresh tab; use the station deep link
+ // to cover the no-location path. Keep the same assertions for every engine.
+ const directURL="http://127.0.0.1:"+server.address().port+"/?station="+st;
+ for(const [scenario,label] of [["stale","暂无到站预测"],["historical","参考到站"]]){
+  mode=scenario;
+  const isolated=await browser.newContext({...devices["iPhone 13"],serviceWorkers:"block"});
+  const tab=await isolated.newPage();tab.on("pageerror",e=>errors.push(e.message));
+  await tab.goto(directURL,{waitUntil:"domcontentloaded"});
+  await tab.locator(".card").first().waitFor();await tab.getByText(label,{exact:true}).waitFor();
+  assert.equal(await tab.locator(".value.live").count(),0);
+  await isolated.close();
+ }
  assert.deepEqual(errors,[]);console.log(process.env.PWA_CHROMIUM?"PWA_CHROMIUM_SMOKE_OK":"PWA_WEBKIT_SMOKE_OK");
 }finally{if(browser)await browser.close();server.close()}
