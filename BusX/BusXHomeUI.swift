@@ -201,11 +201,11 @@ struct RouteCardView: View {
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(route.routeName).font(.system(size: 26, weight: .bold, design: .serif))
+            Text(route.routeName).font(.system(size: 21, weight: .bold, design: .serif))
                 .foregroundStyle(ShaoxingTheme.ink).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) {
                 Image(systemName: "arrow.right").font(.system(size: 13, weight: .bold)).foregroundStyle(ShaoxingTheme.green)
-                Text("开往 " + route.destination).font(.system(size: 16, weight: .medium))
+                Text("开往 " + route.destination).font(.system(size: 14, weight: .medium))
                     .foregroundStyle(ShaoxingTheme.ink).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 Text(fareText).font(.system(size: 12, weight: .medium)).foregroundStyle(ShaoxingTheme.goldText)
@@ -219,14 +219,14 @@ struct RouteCardView: View {
                         Circle().fill(route.arrival == nil ? Color(rgb: 0x6B7570) : ShaoxingTheme.cinnabar)
                             .frame(width: 8, height: 8)
                             .overlay(Circle().stroke(route.arrival == nil ? .clear : ShaoxingTheme.cinnabar.opacity(0.15), lineWidth: 3))
-                        Text(status).font(.system(size: 15)).foregroundStyle(ShaoxingTheme.secondary)
+                        Text(status).font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }.frame(minHeight: 20, alignment: .leading)
                     metric(route.arrival ?? route.referenceMinutes.first, historical: route.arrival == nil && !route.referenceMinutes.isEmpty, big: true)
                 }.frame(width: 118, alignment: .leading)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(route.next == nil && route.referenceMinutes.count > 1 ? "参考下趟" : "下一趟")
-                        .font(.system(size: 15)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
+                        .font(.system(size: 13)).foregroundStyle(ShaoxingTheme.secondary).frame(height: 20, alignment: .leading)
                     metric(route.next ?? route.referenceMinutes.dropFirst().first, historical: route.next == nil && !route.referenceMinutes.isEmpty, big: false)
                 }.frame(maxWidth: .infinity, alignment: .leading)
                 HStack(spacing: 14) {
@@ -247,7 +247,7 @@ struct RouteCardView: View {
     @ViewBuilder private func metric(_ minutes: Int?, historical: Bool, big: Bool) -> some View {
         if let minutes {
             HStack(alignment: .lastTextBaseline, spacing: 4) {
-                Text(String(minutes)).font(.system(size: big ? 46 : 30, weight: .bold, design: .serif))
+                Text(String(minutes)).font(.system(size: big ? 42 : 26, weight: .bold, design: .serif))
                     .foregroundStyle(big && !historical ? ShaoxingTheme.cinnabar : ShaoxingTheme.ink)
                 Text("分钟").font(.system(size: 12)).foregroundStyle(ShaoxingTheme.secondary)
             }.frame(height: 48, alignment: .bottomLeading)
@@ -283,12 +283,8 @@ struct ShaoxingHomeView: View {
         VStack(spacing: 0) {
             ShaoxingHomeHeader(stationTitle: stationTitle, routeCount: routeCount,
                                onSelectStation: onSelectStation, officialSource: officialSource, distanceText: distanceText)
-            GeometryReader { proxy in
+            GeometryReader { _ in
                 let gap: CGFloat = 14
-                // Two full direction cards fill the available list viewport.
-                // Long destinations and accessibility sizes can expand naturally.
-                let cardHeight = max(ShaoxingTheme.Space.cardMinimumHeight,
-                                     (proxy.size.height - gap - 8 - bottomInset) / 2)
                 ScrollView {
                     LazyVStack(spacing: gap) {
                         if routes.isEmpty {
@@ -304,7 +300,7 @@ struct ShaoxingHomeView: View {
                         } else {
                             ForEach(routes) { route in
                                 Button { onOpenRoute(route) } label: {
-                                    RouteCardView(route: route, minimumHeight: cardHeight)
+                                    RouteCardView(route: route)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityHint("查看线路详情")
