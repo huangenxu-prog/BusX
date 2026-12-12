@@ -11,8 +11,14 @@ struct TransitAPI {
     let cityID: String
     private let session: URLSession
     let fusionMode: Bool
+    // Direct Chelaile is authoritative for membership and vehicles. This
+    // separate endpoint is used only for exact-target historical references.
+    private let referenceBaseURL: URL?
+    private let requestTimeout: TimeInterval
+    var hasHistoricalFallback: Bool { !fusionMode && referenceBaseURL != nil }
 
-    init(baseURL: URL, cityID: String = "044", session: URLSession = .shared, fusionMode: Bool = false) throws {
+    init(baseURL: URL, cityID: String = "044", session: URLSession = .shared, fusionMode: Bool = false,
+         referenceBaseURL: URL? = nil, requestTimeout: TimeInterval = 20) throws {
         guard baseURL.scheme?.lowercased() == "https",
               baseURL.host != nil, baseURL.user == nil, baseURL.password == nil,
               baseURL.query == nil, baseURL.fragment == nil else {
@@ -22,6 +28,8 @@ struct TransitAPI {
         self.cityID = cityID
         self.session = session
         self.fusionMode = fusionMode
+        self.referenceBaseURL = referenceBaseURL
+        self.requestTimeout = requestTimeout
     }
 
     enum Failure: Error {
@@ -151,6 +159,7 @@ struct TransitAPI {
         let reverseDirection: ReverseDirection?
         let empty: Bool?
         var vehicleStatus: String? = nil
+        var realData: Bool? = nil
     }
     struct ReverseDirection: Codable { let lineId: String }
     struct RefreshResponse: Decodable { let lines: [RefreshedLine] }
@@ -160,6 +169,7 @@ struct TransitAPI {
         // Reference times never become Vehicle or ETA instances.
         var historicalReference: [Date]? = nil
         var arrivalStatus: String? = nil
+        var realData: Bool? = nil
     }
     // Historical observations are server-projected absolute times, never live vehicle ETAs.
     // Deduplicate by projected clock minute; discard elapsed or out-of-range timestamps.
@@ -282,7 +292,7 @@ struct TransitAPI {
         url.queryItems = query.sorted(by: { $0.key < $1.key }).map { URLQueryItem(name: $0.key, value: $0.value) } + repeated
         guard let target = url.url else { throw Failure.invalidEndpoint }
         var request = URLRequest(url: target)
-        request.timeoutInterval = 20
+        request.timeoutInterval = requestTimeout
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await session.data(for: request)
@@ -343,7 +353,118 @@ struct TransitAPI {
             !pair.stop.sId.contains(",") && !pair.stop.sId.contains(";")
         }) else { throw Failure.invalidStop }
         let tuples = pairs.map { "\($0.lineID),\($0.stop.sId),,\($0.stop.order)" }.joined(separator: ";")
-        return try await get("v1/lines/refresh", ["line_stn": tuples])
+        let response: RefreshResponse = try await get("v1/lines/refresh", ["line_stn": tuples])
+        let requested = Set(pairs.map { $0.lineID })
+        guard Set(response.lines.map { $0.line.lineId }).count == response.lines.count,
+              response.lines.allSatisfy({ requested.contains($0.line.lineId) }) else {
+            throw Failure.mismatchedLine
+        }
+        let direct = RefreshResponse(lines: response.lines.map { row in
+            RefreshedLine(line: row.line, buses: Self.uniqueLiveBuses(row.buses ?? [], realData: row.realData),
+                          historicalReference: nil, arrivalStatus: row.arrivalStatus, realData: row.realData)
+        })
+        return includeReference ? await addHistoricalReferences(direct, pairs: pairs) : direct
+    }
+
+    static func uniqueLiveBuses(_ buses: [Vehicle], realData: Bool? = nil, at now: Date = Date()) -> [Vehicle] {
+        guard realData != false else { return [] }
+        var positions: [String: Int] = [:]
+        var result: [Vehicle] = []
+        for bus in buses {
+            guard let id = bus.busId, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+            if let index = positions[id] {
+                if result[index].eta?.secondsRemaining(at: now) == nil,
+                   bus.eta?.secondsRemaining(at: now) != nil {
+                    result[index] = bus
+                }
+            } else {
+                positions[id] = result.count
+                result.append(bus)
+            }
+        }
+        return result
+    }
+
+    // A history lookup cannot change the source roster or produce Vehicle
+    // instances. Live times take precedence; one real ETA is never padded
+    // with an unrelated predicted bus.
+    func addHistoricalReferences(_ response: RefreshResponse,
+                                 pairs: [(lineID: String, stop: Station)]) async -> RefreshResponse {
+        guard hasHistoricalFallback else { return response }
+        let rows = Dictionary(uniqueKeysWithValues: response.lines.map { ($0.line.lineId, $0) })
+        let missing = pairs.filter { pair in
+            !(rows[pair.lineID]?.buses ?? []).contains { $0.eta?.secondsRemaining(at: Date()) != nil }
+        }
+        guard !missing.isEmpty else { return response }
+        var references: [String: [Date]] = [:]
+        await withTaskGroup(of: (String, [Date]?).self) { group in
+            // The station board already limits a batch to five directions.
+            for pair in missing {
+                group.addTask {
+                    let dates = try? await historicalForDirect(lineID: pair.lineID, stop: pair.stop)
+                    return (pair.lineID, dates)
+                }
+            }
+            for await (id, dates) in group {
+                if let dates, !dates.isEmpty { references[id] = dates }
+            }
+        }
+        var result = response.lines.map { row in
+            var value = row
+            if let dates = references[row.line.lineId] { value.historicalReference = dates }
+            return value
+        }
+        for pair in missing where rows[pair.lineID] == nil {
+            if let dates = references[pair.lineID] {
+                result.append(RefreshedLine(line: stubLine(pair.lineID), buses: [],
+                    historicalReference: dates, arrivalStatus: "no_prediction", realData: false))
+            }
+        }
+        return RefreshResponse(lines: result)
+    }
+
+    private func historicalForDirect(lineID: String, stop: Station) async throws -> [Date]? {
+        guard let referenceBaseURL, !fusionMode else { return nil }
+        try Task.checkCancellation()
+        let direct = try TransitAPI(baseURL: baseURL, cityID: cityID, session: session, requestTimeout: 6)
+        let official = try TransitAPI(baseURL: referenceBaseURL, cityID: cityID, session: session,
+                                      fusionMode: true, requestTimeout: 6)
+        // Resolve through the existing verified source-ID mapping. Do not
+        // match by route number or station name alone.
+        async let current = direct.detail(lineID: lineID)
+        async let mapped = official.detail(lineID: lineID, legacy: true)
+        let (source, destination) = try await (current, mapped)
+        try Task.checkCancellation()
+        guard let target = Self.exactReferenceTarget(source: source, mapped: destination,
+                                                     lineID: lineID, stop: stop),
+              let mappedID = destination.line?.lineId else { return nil }
+        let result = try await official.refresh(pairs: [(mappedID, target)], includeReference: true)
+        return result.lines.first(where: { $0.line.lineId == mappedID })?.historicalReference
+    }
+
+    static func exactReferenceTarget(source: Detail, mapped: Detail, lineID: String, stop: Station) -> Station? {
+        guard source.line?.lineId == lineID, mapped.line?.legacySourceId == lineID,
+              let live = source.stations?.filter({ $0.order != 999 }), let official = mapped.stations,
+              !live.isEmpty, live.count == official.count,
+              live.enumerated().allSatisfy({ $0.element.order == $0.offset + 1 }),
+              official.enumerated().allSatisfy({ $0.element.order == $0.offset + 1 }) else { return nil }
+        func name(_ s: String) -> String {
+            s.precomposedStringWithCompatibilityMapping.filter { !$0.isWhitespace }
+        }
+        guard zip(live, official).allSatisfy({ pair in
+            !name(pair.0.sn).isEmpty && name(pair.0.sn) == name(pair.1.sn)
+        }), let current = live.first(where: { $0.order == stop.order && $0.sId == stop.sId }),
+            name(current.sn) == name(stop.sn),
+            let target = official.first(where: { $0.order == stop.order }) else { return nil }
+        // Same-name platforms must not be mapped only by their names.
+        // Coordinates corroborate the exact resolved direction and stop.
+        guard let a = current.wgsLat, let b = current.wgsLng,
+              let c = target.wgsLat, let d = target.wgsLng,
+              a.isFinite, b.isFinite, c.isFinite, d.isFinite,
+              (-90...90).contains(a), (-90...90).contains(c),
+              (-180...180).contains(b), (-180...180).contains(d),
+              hypot((a-c)*111_000, (b-d)*111_000*cos(a * .pi / 180)) <= 80 else { return nil }
+        return target
     }
 
     // Caller must obtain location permission and disclose the endpoint before
@@ -617,7 +738,19 @@ extension TransitAPI {
     }
     // The detail page uses the same exact-target adapter as the station board.
     func boardingReference(lineID: String, stop: Station) async throws -> Realtime {
-        if !fusionMode { return try await realtime(lineID: lineID, stop: stop) }
+        if !fusionMode {
+            let row = try await realtime(lineID: lineID, stop: stop)
+            let buses = Self.uniqueLiveBuses(row.buses, realData: row.realData)
+            let valid = buses.contains { $0.eta?.secondsRemaining(at: Date()) != nil }
+            if valid || !hasHistoricalFallback {
+                return Realtime(line: row.line, targetOrder: row.targetOrder, realData: row.realData,
+                                buses: buses, note: row.note, targetStationID: stop.sId)
+            }
+            let references = try? await historicalForDirect(lineID: lineID, stop: stop)
+            return Realtime(line: row.line, targetOrder: row.targetOrder, realData: false,
+                            buses: buses, note: row.note, historicalReference: references,
+                            targetStationID: stop.sId)
+        }
         let result = try await fusionRefresh([(lineID,stop)], includeReference: true)
         guard let row = result.lines.first else { throw Failure.realtimeUnavailable }
         return Realtime(line: row.line, targetOrder: stop.order,

@@ -212,7 +212,7 @@ final class StationBoardStore: ObservableObject {
     private var fusionMode = false
     private var cacheURL: URL? {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
-            .appendingPathComponent(fusionMode ? "busx-fusion-station-v1.json" : "busx-current-station-v2.json")
+            .appendingPathComponent(fusionMode ? "busx-fusion-station-v1.json" : "busx-chelaile-station-v3.json")
     }
 
     func select(_ id: String?) {
@@ -306,7 +306,9 @@ final class StationBoardStore: ObservableObject {
             guard !Task.isCancelled, token == id else { return }
             let batch = Array(pairs[start..<min(start + 5, pairs.count)])
             do {
-                let result = try await api.refresh(pairs: batch, includeReference: true)
+                // Publish direct source arrivals first; missing-time history
+                // must not delay already available Chelaile predictions.
+                let result = try await api.refresh(pairs: batch, includeReference: api.fusionMode)
                 try Task.checkCancellation()
                 guard token == id else { return }
                 for pair in batch {
@@ -315,6 +317,22 @@ final class StationBoardStore: ObservableObject {
                         failures.remove(pair.lineID)
                     } else {
                         snapshots.removeValue(forKey: pair.lineID); failures.insert(pair.lineID)
+                    }
+                }
+                publish(Date())
+                if api.hasHistoricalFallback {
+                    let enriched = await api.addHistoricalReferences(result, pairs: batch)
+                    try Task.checkCancellation()
+                    guard token == id else { return }
+                    for pair in batch {
+                        guard let line = enriched.lines.first(where: { $0.line.lineId == pair.lineID }),
+                              let history = line.historicalReference, !history.isEmpty else { continue }
+                        let old = snapshots[pair.lineID]
+                        snapshots[pair.lineID] = Snapshot(time: old?.time ?? Date(),
+                            stationID: pair.stop.sId, order: pair.stop.order,
+                            buses: old?.buses ?? [], historicalReference: history,
+                            arrivalStatus: old?.arrivalStatus ?? line.arrivalStatus)
+                        failures.remove(pair.lineID)
                     }
                 }
             } catch {

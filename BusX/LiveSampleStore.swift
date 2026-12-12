@@ -24,14 +24,17 @@ final class LiveSampleStore: ObservableObject {
     @Published private(set) var directory: [TransitAPI.SearchLine] = []
     @Published private(set) var catalogRevision = 0
     private let fusionMode: Bool
+    private let preferChelaile: Bool
+    var usesFusionCatalogue: Bool { fusionMode }
     private var overrideKey: String { fusionMode ? "busx-fusion-station-overrides-v1" : "busx-station-overrides-v1" }
     private var cache: TransitStaticCache
     private var catalog: [String: [TransitAPI.Detail]] = [:]
     private var warmFailures: [String: Date] = [:]
     private var activeKeys: Set<String> = []
 
-    init() {
-        fusionMode = !(Self.configuration()["fusion_endpoint"] ?? "").isEmpty
+    init(preferChelaile: Bool = false) {
+        self.preferChelaile = preferChelaile
+        fusionMode = !preferChelaile && !(Self.configuration()["fusion_endpoint"] ?? "").isEmpty
         let loaded = TransitStaticCache.load(fusion: fusionMode)
         cache = loaded
         directory = loaded.directory
@@ -115,7 +118,8 @@ final class LiveSampleStore: ObservableObject {
               let url = URL(string: value), !value.isEmpty else {
             throw TransitAPI.Failure.invalidEndpoint
         }
-        return try TransitAPI(baseURL: url, fusionMode: fusionMode)
+        let historyURL = preferChelaile ? config["fusion_endpoint"].flatMap(URL.init(string:)) : nil
+        return try TransitAPI(baseURL: url, fusionMode: fusionMode, referenceBaseURL: historyURL)
     }
 
     static func name(_ key: String) -> String {

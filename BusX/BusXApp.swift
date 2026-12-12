@@ -109,6 +109,8 @@ private struct SavedRide: Codable, Hashable, Identifiable {
     let order: Int
     let stationName: String
     let destination: String
+    var source: String? = nil
+    var usesLegacyCatalogue: Bool { source == "fusion" || (source == nil && lineID.hasPrefix("2026")) }
     var id: String { "\(lineID)|\(stationID)|\(order)" }
     static func decode(_ raw: String) -> [SavedRide] {
         (try? JSONDecoder().decode([SavedRide].self, from: Data(raw.utf8))) ?? []
@@ -122,13 +124,15 @@ private struct SavedRide: Codable, Hashable, Identifiable {
 private enum Destination: Hashable {
     case directory
     case queryRoute(lineID: String, label: String)
-    case route(lineID: String, label: String, stationID: String?, order: Int?)
+    case route(lineID: String, label: String, stationID: String?, order: Int?, legacy: Bool = false)
     case stop(name: String, physicalID: String, namesakeID: String?)
 }
 
 struct RootView: View {
     @AppStorage("pingshuiSampleFollowedRoutes") private var stored = "60,61,63,101,D1001"
-    @StateObject private var live = LiveSampleStore()
+    @StateObject private var live = LiveSampleStore(preferChelaile: true)
+    // Keep existing official-ID saved rides readable without mixing catalogues.
+    @StateObject private var legacyLive = LiveSampleStore()
     @StateObject private var board = StationBoardStore()
     @StateObject private var location = LocationService()
     @Environment(\.scenePhase) private var scenePhase
@@ -152,8 +156,8 @@ struct RootView: View {
             CityDirectoryPage(live: live)
         case let .queryRoute(lineID, label):
             QueryRoutePage(live: live, lineID: lineID, label: label)
-        case let .route(lineID, label, stationID, order):
-            RouteLoader(live: live, lineID: lineID, label: label, stationID: stationID,
+        case let .route(lineID, label, stationID, order, legacy):
+            RouteLoader(live: legacy ? legacyLive : live, lineID: lineID, label: label, stationID: stationID,
                         order: order)
         case let .stop(name, physicalID, namesakeID):
             StopPage(live: live, name: name, physicalID: physicalID, namesakeID: namesakeID)
@@ -598,7 +602,7 @@ private struct FollowPage: View {
                     ForEach(rides) { ride in
                         Surface {
                             HStack(spacing: 10) {
-                                NavigationLink(value: Destination.route(lineID: ride.lineID, label: ride.label, stationID: ride.stationID, order: ride.order)) {
+                                NavigationLink(value: Destination.route(lineID: ride.lineID, label: ride.label, stationID: ride.stationID, order: ride.order, legacy: ride.usesLegacyCatalogue)) {
                                     HStack(spacing: 10) {
                                         Text(presentationRouteName(ride.label))
                                             .font(ShaoxingTheme.serif(24, weight: .bold)).foregroundStyle(orange)
@@ -926,7 +930,8 @@ private struct DetailPage: View {
     private var ride: SavedRide? {
         guard let route, let d = direction, let stop, stop.id != d.stations.last?.id else { return nil }
         return SavedRide(lineID: d.id, label: route.originalName ?? route.name, stationID: stop.sId,
-                         order: stop.order, stationName: stop.sn, destination: d.destination)
+                         order: stop.order, stationName: stop.sn, destination: d.destination,
+                         source: live.usesFusionCatalogue ? "fusion" : "chelaile")
     }
     private var following: Bool {
         guard let ride else { return false }
@@ -965,9 +970,9 @@ private struct DetailPage: View {
                             }
                         }
                         HStack(spacing: 14) {
-                            arrivalColumn(TransitAPI.arrivalLabel(minutes: arrivals.first?.minutes, historical: arrivals.first?.historical ?? false), value: arrivals.first, primary: true)
+                            arrivalColumn(arrivals.first?.historical == true ? "参考到站" : TransitAPI.arrivalLabel(minutes: arrivals.first?.minutes, historical: false), value: arrivals.first, primary: true)
                             Rectangle().fill(.white.opacity(0.25)).frame(width: 1, height: 64)
-                            arrivalColumn("下一趟", value: arrivals.dropFirst().first, primary: false)
+                            arrivalColumn(arrivals.dropFirst().first?.historical == true ? "参考下趟" : "下一趟", value: arrivals.dropFirst().first, primary: false)
                         }.padding(18)
                             .background(LinearGradient(colors: [ShaoxingTheme.green, ShaoxingTheme.green.opacity(0.84)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 20))
                         Surface {
@@ -1045,7 +1050,7 @@ private struct DetailPage: View {
                                             VStack(spacing: 4) {
                                                 Image(systemName: "bus.fill")
                                                     .font(.system(size: 19)).foregroundStyle(orange)
-                                                    .opacity(station.order == order ? 1 : 0)
+                                                    .opacity(validPositions.contains(station.order) ? 1 : 0)
                                                     .frame(height: 22)
                                                 ZStack {
                                                     Rectangle().fill(station.order <= order ? orange : edge).frame(height: 2)
@@ -1199,7 +1204,10 @@ private struct DetailPage: View {
             do {
                 let detail = try await live.currentDetail(lineID: d.id)
                 try Task.checkCancellation()
-                positions = detail.line?.lineId == d.id ? Array(Set((detail.buses ?? []).compactMap { $0.order })).sorted() : []
+                positions = detail.line?.lineId == d.id
+                    ? TransitAPI.uniqueLiveBuses(detail.buses ?? [], realData: detail.realData)
+                        .compactMap { $0.order }.filter { $0 > 0 && $0 <= d.stations.count }.sorted()
+                    : []
                 positionLineID = detail.line?.lineId
                 positionObserved = Date()
                 switch detail.vehicleStatus {
